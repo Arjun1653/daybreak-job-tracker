@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from core.discovery import refresh
 from core.custom_careers import refresh_page
 from core.models import CompanyWatch, JobMatch, Profile
+from core.workspace import visible_openings
 
 
 class Command(BaseCommand):
@@ -47,7 +48,9 @@ class Command(BaseCommand):
                 self.stdout.write(f"{board}: {sum(counts.values())} open, {counts['match']} matched, {counts['review']} need review")
             shortlist = JobMatch.objects.filter(profile=profile, active=True, board__in=boards,
                                                 application__isnull=True).exclude(status="skip")
-            for job in shortlist[:max(0, options["limit"])]:
+            if options["limit"] <= 0:
+                continue
+            for job in visible_openings(shortlist)[:options["limit"]]:
                 self.stdout.write(f"{job.status.upper()} | {job.title} | {job.location} | {job.url}\n  " + " / ".join(job.reasons))
         if failed:
             raise CommandError("Incomplete refresh: " + ", ".join(failed))

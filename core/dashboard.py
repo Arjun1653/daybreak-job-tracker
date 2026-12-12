@@ -10,15 +10,16 @@ from django.db.models.functions import Substr
 from django.http import FileResponse, Http404, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from django.urls import reverse
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django.views.decorators.debug import sensitive_post_parameters
 
 from .application_browser import inspect_application
 from .mail_tracking import CLIENT, TOKEN, SEND, auth_url, connection_info, finish_auth, save_client, sync_connected_mail
-from .models import Application, DiscoveryRun, EvidenceItem, JobMatch, MailSync, Profile, TrackingEvent, WebApproval, SubmissionAttempt
+from .models import Application, DiscoveryRun, EvidenceItem, InboxDismissal, JobMatch, MailSync, Profile, TrackingEvent, WebApproval, SubmissionAttempt
 from .tasks import enqueue_scan
 from .web_apply import LANMEA_MAIL, fulfill_approval, method_for, signed_packet
-from .workspace import RESUME, company_names, decorate, freshness, inventory, opening_key
+from .workspace import RESUME, company_names, decorate, dismissal_identity, freshness, inventory, opening_key
 
 
 def local(request):
@@ -59,6 +60,57 @@ def openings(request):
                review=len(groups["review"]), total=len(jobs), applied=Application.objects.count(),
                filters=[("focus","For you"),("match","Qualified"),("review","Needs review"),("all","All open")])
     return render(request, "core/openings.html", ctx)
+
+
+@require_POST
+def change_dismissal(request, pk):
+    local(request)
+    rule = get_object_or_404(InboxDismissal, pk=pk)
+    if request.POST.get("action") == "restore":
+        rule.delete()
+        messages.success(request, "Restored. Eligible openings will appear in the inbox.")
+    elif request.POST.get("action") == "save" and request.POST.get("reason") in InboxDismissal.Reason.values:
+        InboxDismissal.objects.filter(pk=pk).update(reason=request.POST["reason"])
+        messages.success(request, "Reason updated.")
+    else:
+        return HttpResponseBadRequest("Choose a valid action and reason.")
+    return redirect("hidden_items")
+
+
+@require_GET
+def hidden_items(request):
+    local(request)
+    ctx = context("Hidden items")
+    ctx.update(rules=InboxDismissal.objects.select_related("job").order_by("company", "-pk"),
+               reasons=InboxDismissal.Reason.choices)
+    return render(request, "core/hidden.html", ctx)
+
+
+@require_http_methods(["GET", "POST"])
+def hide_opening(request, pk):
+    local(request)
+    job = decorate(get_object_or_404(JobMatch, pk=pk), company_names())
+    scopes = InboxDismissal.Scope.choices
+    if job.board == "careers:go-careers" and not job.description.removeprefix("Index lists employer: ").strip():
+        scopes = [scopes[0]]
+    query = request.GET.copy()
+    for key in list(query):
+        if key not in {"group", "q", "kind", "page"}:
+            del query[key]
+    inbox = reverse("openings", query=query)
+    if request.method == "GET":
+        ctx = context("Hide from inbox")
+        ctx.update(job=job, scopes=scopes, reasons=InboxDismissal.Reason.choices, inbox=inbox)
+        return render(request, "core/hide.html", ctx)
+    scope, reason = request.POST.get("scope"), request.POST.get("reason")
+    if scope not in dict(scopes) or reason not in InboxDismissal.Reason.values:
+        return HttpResponseBadRequest("Choose what to hide and a reason.")
+    InboxDismissal.objects.update_or_create(
+        profile_id=job.profile_id, scope=scope, identity=dismissal_identity(job, scope, job.company),
+        defaults={"reason": reason}, create_defaults={"job": job, "company": job.company, "reason": reason})
+    label = job.company if scope == InboxDismissal.Scope.COMPANY else job.title
+    messages.success(request, f"Hidden from the inbox: {label}.")
+    return redirect(inbox)
 
 
 @require_POST

@@ -1,0 +1,20 @@
+{% extends 'core/base.html' %}
+{% block content %}
+<a class="pill" href="{% url 'openings' %}">Back to openings</a>
+<header class="section-head"><h1>Hidden items</h1></header>
+<div class="tracking-list">
+{% for rule in rules %}
+  <article class="panel"><span class="tag neutral">{{ rule.get_scope_display }}</span>
+    <h2>{% if rule.scope == 'company' %}{{ rule.company }}{% else %}{{ rule.job.title }}{% endif %}</h2>
+    {% if rule.scope == 'opening' %}<p>{{ rule.company }}</p>{% endif %}
+    <form class="filters" method="post" action="{% url 'change_dismissal' rule.pk %}">{% csrf_token %}
+      <label for="reason-{{ rule.pk }}">Reason</label>
+      <select id="reason-{{ rule.pk }}" name="reason">{% for value,label in reasons %}<option value="{{ value }}" {% if value == rule.reason %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <button class="btn small" name="action" value="save">Save reason</button>
+      <button class="btn small" name="action" value="restore">Restore</button>
+    </form>
+  </article>
+{% empty %}<div class="empty"><h2>No hidden items</h2><p>Choose Hide on an opening to remove it or its company from the inbox.</p></div>
+{% endfor %}
+</div>
+{% endblock %}

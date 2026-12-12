@@ -2,6 +2,7 @@
 <a class="pill" href="{% url 'openings' %}">Back to openings</a><div class="section-head"><div><div class="company-row"><span class="monogram">{{ job.monogram }}</span><span class="company">{{ job.company }}</span></div><h1>{{ job.title }}</h1><p>{{ job.location }} · {% if job.internship %}Internship{% else %}Full-time{% endif %} · {{ job.pay|default:"Pay unverified" }}</p></div></div>
 {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
 <div class="panel"><h2>Match details</h2><ul>{% for reason in job.reasons %}<li>{{ reason }}</li>{% endfor %}</ul><a class="btn small" href="{{ job.url }}" rel="noreferrer" target="_blank">{% include 'core/icon.html' with name='link' %} Original listing</a>
+{% if available %}<a class="btn small" href="{% url 'hide_opening' job.pk %}">Hide from inbox…</a>{% endif %}
 <details><summary>Job description</summary><p>{{ job.description|linebreaksbr }}</p></details></div>
 {% if available and job.board == 'careers:go-careers' %}<p class="notice">This is an index listing. Approval is available on the verified employer posting.</p>
 {% elif available and job.status != 'skip' %}<div class="section-head"><h2>{% if sealed %}Confirm application{% else %}Application review{% endif %}</h2></div><div class="panel">
@@ -15,6 +16,6 @@
 {% if method == 'email' %}<input name="label" type="hidden" value="Email body"><label class="field">Application email<textarea name="value" required rows="7" placeholder="Write your note and include a project link.">{{ draft }}</textarea></label>
 {% else %}{% for q in questions %}<input type="hidden" name="label" value="{{ q }}"><label class="field">{{ q }}<input name="value" placeholder="Use saved profile if available"></label>{% endfor %}{% endif %}
 <div><button class="btn primary">Preview application</button></div></form>{% endif %}</div>
-{% else %}<p class="notice">{% if not available %}This opening is closed, awaiting verification, or already in tracking.{% else %}This role falls outside your saved preferences.{% endif %}</p>{% endif %}
+{% else %}<p class="notice">{% if not available %}This opening is hidden, closed, awaiting verification, or already in tracking. <a href="{% url 'hidden_items' %}">View hidden items</a>.{% else %}This role falls outside your saved preferences.{% endif %}</p>{% endif %}
 {% if available %}<details class="panel"><summary>Already applied elsewhere?</summary><form class="fieldset" method="post" action="{% url 'record_applied' job.pk %}">{% csrf_token %}<label><input type="checkbox" name="confirmed" value="yes" required> I have already submitted this application.</label><div><button class="btn secondary">Move to tracking</button></div></form></details>{% endif %}
 {% endblock %}

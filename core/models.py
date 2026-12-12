@@ -84,6 +84,27 @@ class JobMatch(models.Model):
         return self.title
 
 
+class InboxDismissal(models.Model):
+    class Scope(models.TextChoices):
+        OPENING = "opening", "This opening"
+        COMPANY = "company", "All openings at this company"
+
+    class Reason(models.TextChoices):
+        NOT_WORKING = "not_working", "No longer working"
+        LINK_UNAVAILABLE = "link_unavailable", "Link unavailable"
+        UNABLE_TO_APPLY = "unable_to_apply", "Unable to apply"
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE)
+    job = models.ForeignKey(JobMatch, on_delete=models.CASCADE)
+    company = models.CharField(max_length=255)
+    scope = models.CharField(max_length=8, choices=Scope)
+    identity = models.CharField(max_length=64)
+    reason = models.CharField(max_length=24, choices=Reason)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["profile", "scope", "identity"], name="unique_inbox_dismissal")]
+
+
 class Application(models.Model):
     job = models.OneToOneField(JobMatch, on_delete=models.PROTECT)
     applied_on = models.DateField()

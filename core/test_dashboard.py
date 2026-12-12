@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .mail_tracking import READ, SEND, finish_auth, import_mail
-from .models import Application, DiscoveryRun, JobMatch, Profile, WebApproval
+from .models import Application, DiscoveryRun, InboxDismissal, JobMatch, Profile, WebApproval
 from .web_apply import fulfill_approval, LANMEA_JOB
 from .workspace import RESUME, inventory
 
@@ -31,6 +31,54 @@ class DashboardTests(TestCase):
             last_seen=timezone.now(), description="Application email internship@lanmea.com")
         self.detail = reverse("detail", args=[self.job.pk])
         self.approve = reverse("approve", args=[self.job.pk])
+
+    @patch("core.dashboard.fulfill_approval.delay")
+    def test_hidden_opening_persists_across_refresh_and_blocks_old_preview(self, delay):
+        preview = self.client.post(self.detail, {"label": "Email body", "value": "Test"})
+        hide = reverse("hide_opening", args=[self.job.pk])
+        self.assertContains(self.client.get(reverse("openings")), hide)
+        self.assertContains(self.client.get(hide), "All current and future openings at Lanmea")
+        self.assertEqual(self.client.post(hide, {"scope": "company", "reason": "typo"}).status_code, 400)
+        self.assertFalse(InboxDismissal.objects.exists())
+        response = self.client.post(hide + "?group=all", {"scope": "opening", "reason": "link_unavailable"})
+        self.assertRedirects(response, reverse("openings") + "?group=all")
+        self.client.post(self.approve, {"packet": preview.context["sealed"]})
+        delay.assert_not_called()
+        JobMatch.objects.filter(pk=self.job.pk).update(active=True, last_seen=timezone.now())
+        self.job.pk = None
+        self.job.posting_id = "duplicate"
+        self.job.url += "/?utm_source=mirror"
+        self.job.save()
+        self.assertFalse(inventory().exists())
+        self.assertEqual(self.client.get(reverse("openings")).context["total"], 0)
+        rule = InboxDismissal.objects.get()
+        change = reverse("change_dismissal", args=[rule.pk])
+        self.client.post(change, {"action": "save", "reason": "unable_to_apply"})
+        rule.refresh_from_db()
+        self.assertEqual(rule.reason, "unable_to_apply")
+        self.assertContains(self.client.get(reverse("hidden_items")), "Software Intern")
+        self.client.post(change, {"action": "restore"})
+        self.assertEqual(self.client.get(reverse("openings")).context["total"], 1)
+        self.assertFalse(Application.objects.exists())
+
+    def test_company_hide_covers_new_roles_and_leaves_other_index_employers_visible(self):
+        def index_job(company):
+            return JobMatch.objects.create(
+                profile=self.job.profile, board="careers:go-careers", posting_id=company, url="https://example.org/" + company,
+                description="Index lists employer: " + company, title="Backend Intern", active=True,
+                last_seen=timezone.now(), status="review", score=50, internship=True)
+
+        rule_data = {"scope": "company", "reason": "not_working"}
+        hide = reverse("hide_opening", args=[self.job.pk])
+        self.client.post(hide, rule_data)
+        self.client.post(hide, rule_data)
+        self.assertEqual(InboxDismissal.objects.count(), 1)
+        indexed = index_job("LANMEA")
+        other = index_job("Other")
+        self.assertEqual(list(inventory()), [other])
+        self.client.post(reverse("change_dismissal", args=[InboxDismissal.objects.get().pk]), {"action": "restore"})
+        self.client.post(reverse("hide_opening", args=[indexed.pk]), rule_data)
+        self.assertEqual(list(inventory()), [other])
 
     @patch("core.dashboard.fulfill_approval.delay")
     def test_approval_preview_and_post_once(self, delay):

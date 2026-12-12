@@ -1,9 +1,12 @@
+import hashlib
+import json
 from datetime import timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from django.db.models.functions import Substr
 from django.utils import timezone
 
-from .models import Application, CompanyWatch, DiscoveryRun, JobMatch, SubmissionAttempt, WebApproval
+from .models import Application, CompanyWatch, DiscoveryRun, InboxDismissal, JobMatch, SubmissionAttempt, WebApproval
 
 RESUME = "resume.pdf"
 
@@ -40,6 +43,45 @@ def opening_key(url):
     return (host, u.path.rstrip("/"), urlencode(query))
 
 
+def dismissal_identity(job, scope, company):
+    value = company.casefold().strip() if scope == InboxDismissal.Scope.COMPANY else opening_key(job.url)
+    return hashlib.sha256(json.dumps(value).encode()).hexdigest()
+
+
+def visible_openings(jobs):
+    rules = list(InboxDismissal.objects.select_related("job").only(
+        "profile_id", "scope", "identity", "job_id", "job__board", "job__url"))
+    if not rules:
+        return jobs
+    hidden_openings, hidden_jobs, hidden_companies, hidden_boards = set(), set(), set(), set()
+    for rule in rules:
+        if rule.scope == InboxDismissal.Scope.OPENING:
+            hidden_jobs.add(rule.job_id)
+            hidden_openings.add((rule.profile_id, rule.identity))
+            hidden_openings.add((rule.profile_id, dismissal_identity(rule.job, rule.scope, "")))
+        else:
+            hidden_companies.add((rule.profile_id, rule.identity))
+            if rule.job.board != "careers:go-careers":
+                hidden_boards.add((rule.profile_id, rule.job.board))
+    names = company_names() if hidden_companies else {}
+    candidates = jobs.exclude(pk__in=hidden_jobs).only("pk", "profile_id", "url", "board").annotate(
+        index_description=Substr("description", 1, 180))
+    for job in candidates.iterator():
+        if (job.profile_id, job.board) in hidden_boards:
+            hidden_jobs.add(job.pk)
+            continue
+        if hidden_openings:
+            key = dismissal_identity(job, InboxDismissal.Scope.OPENING, "")
+            if (job.profile_id, key) in hidden_openings:
+                hidden_jobs.add(job.pk)
+                continue
+        if hidden_companies:
+            key = dismissal_identity(job, InboxDismissal.Scope.COMPANY, employer(job, names))
+            if (job.profile_id, key) in hidden_companies:
+                hidden_jobs.add(job.pk)
+    return jobs.exclude(pk__in=hidden_jobs)
+
+
 def inventory():
     tracked = Application.objects.values_list("job__url", flat=True)
     approved = WebApproval.objects.exclude(state__in=["blocked", "cancelled"]).values_list("job__url", flat=True)
@@ -49,7 +91,7 @@ def inventory():
     if occupied:
         excluded = [pk for pk, url in jobs.values_list("pk", "url") if opening_key(url) in occupied]
         jobs = jobs.exclude(pk__in=excluded)
-    return jobs
+    return visible_openings(jobs)
 
 
 def decorate(job, names):

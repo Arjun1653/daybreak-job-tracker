@@ -135,6 +135,9 @@ summary { font-weight: 620; }
 .field { display: grid; gap: .35rem; }
 .field label { font-weight: 620; }
 .field small { color: var(--muted); }
+.scope-options { display: grid; gap: .55rem; padding: 0; margin: 0 0 1.1rem; border: 0; }
+.scope-options legend { margin-bottom: .5rem; font-weight: 620; }
+.card-footer { flex-wrap: wrap; }
 .muted, .subtle { color: var(--muted); }
 @media (min-width: 1600px) {
   .jobs { grid-template-columns: repeat(3,minmax(0,1fr)); }

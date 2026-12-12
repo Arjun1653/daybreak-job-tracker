@@ -1,0 +1,14 @@
+{% extends 'core/base.html' %}
+{% block content %}
+<a class="pill" href="{{ inbox }}">Back to openings</a>
+<header class="section-head"><div><h1>Hide from inbox</h1><p>{{ job.company }} · {{ job.title }}</p></div></header>
+<form method="post" class="panel">{% csrf_token %}
+  <fieldset class="scope-options"><legend>What should Daybreak hide?</legend>
+  {% for value,label in scopes %}<label><input type="radio" name="scope" value="{{ value }}" {% if forloop.first %}checked{% endif %}> {% if value == 'company' %}All current and future openings at {{ job.company }}{% else %}{{ label }}{% endif %}</label>{% endfor %}
+  </fieldset>
+  <div class="field"><label for="hide-reason">Reason</label><select id="hide-reason" name="reason" required><option value="">Choose a reason</option>
+  {% for value,label in reasons %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+  <p>You can restore hidden items from the opportunity inbox.</p>
+  <button class="btn primary">Hide from inbox</button> <a class="btn" href="{{ inbox }}">Cancel</a>
+</form>
+{% endblock %}
