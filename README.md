@@ -1,15 +1,44 @@
 # Daybreak
 
-Daybreak is a local workspace for finding technical internships and entry-level jobs. The openings inbox shows employer listings alongside pay, location, experience requirements and the reasons a role matched. The application tracker keeps submissions, employer replies and follow-ups together.
+Daybreak is a local job-search dashboard for students and early-career engineers in India. It brings technical openings from employer career pages into one inbox, explains how each role fits a candidate’s preferences, and tracks what happens after they apply.
+
+**Built with** Python, Django, PostgreSQL, Celery, Redis, Playwright and Docker Compose.
+
+![Daybreak showing two internship cards, one with verified pay and one flagged for review](docs/images/opportunity-inbox.png)
+
+*Demo workspace with fictional listings. One internship lists a monthly stipend. The other stays in review because its pay is unknown.*
+
+## From discovery to follow-up
+
+1. **Find a role worth reviewing.** A scheduled worker refreshes employer boards and career pages. The inbox puts internships first and shows the pay, location and experience criteria behind each match.
+2. **Keep the shortlist useful.** When a link breaks or an application is unavailable, the candidate can hide one opening or all openings from that company. The choice survives future scans and can be reversed from **Hidden items**.
+3. **Review and track an application.** The candidate reviews the destination, résumé and answers before approving a submission. Supported hosted forms use Playwright. An optional Gmail connection tracks employer receipts and hiring-stage replies.
+
+## Engineering decisions
+
+| Problem | How Daybreak handles it |
+| --- | --- |
+| A stipend range can straddle a candidate’s minimum | With a ₹30,000 monthly minimum, an advertised ₹25,000–₹40,000 range goes to review. The matcher checks the pay period and both ends of the range. [Matching logic](core/matching.py) |
+| Two scans can finish out of order | The worker fetches each board before starting a database transaction. A profile lock and timestamp check prevent an older result from overwriting a newer refresh. [Board refresh](core/discovery.py) |
+| A form can reach the employer even if its confirmation page fails | Approval covers the opening, destination, résumé contents and answers. Daybreak records the attempt before submission and blocks a retry when delivery is uncertain. [Submission logic](core/submission.py) · [Regression tests](core/test_submission.py) |
 
 ## Run locally
 
-1. Install Docker with Compose. Copy `.env.example` to `.env` and replace the example signing key and database password with strong, unique values.
-2. Run `docker compose up -d --build`, then `docker compose exec web python manage.py migrate`.
-3. Create a local administrator with `docker compose exec web python manage.py createsuperuser`. Open [Django admin](http://localhost:8000/admin/) to manage your profile, search preferences and reviewed evidence.
-4. Place your application PDF at `private/resume.pdf`. Open the [opportunity inbox](http://localhost:8000/) and select **Run scan**. On Windows, subsequent launches can use `Run.cmd`.
+1. Install Docker with Compose. Copy `.env.example` to `.env` and set a unique Django signing key and database password.
+2. Start the services and initialize the database.
 
-To import a local intake file, run `docker compose exec web python manage.py import_profile private/intake.json`. The file has a `profile` object and an `evidence` array. The profile's `search_preferences` controls location, experience, graduation and pay matching. For example, a search for internships in Pune or remote from India can use the following intake file. Adjust the values before importing.
+   ```sh
+   docker compose up -d --build
+   docker compose exec web python manage.py migrate
+   ```
+
+3. Import a profile with search preferences using the example below. Open the [opportunity inbox](http://localhost:8000/) and select **Run scan**. While the services are running, the scheduled scan starts daily at 08:00 India time.
+4. To review an application, place your PDF at `private/resume.pdf`. Gmail setup is optional and available in **Tracking**.
+
+<details>
+<summary>Example profile and local configuration</summary>
+
+Save this example as `private/intake.json` and adjust the preferences before importing. Add your application email to the profile when you are ready to submit.
 
 ```json
 {
@@ -27,16 +56,20 @@ To import a local intake file, run `docker compose exec web python manage.py imp
 }
 ```
 
-## Discovery and applications
+```sh
+docker compose exec web python manage.py import_profile private/intake.json
+```
 
-While the services are running, the worker checks employer boards and career pages daily at 08:00 India time. The inbox prioritizes internships and flags listings that need a closer look. **Tracking** shows application activity and offers an optional Gmail connection for approved email applications and employer replies.
+To edit profiles and review evidence in [Django admin](http://localhost:8000/admin/), create an account with `docker compose exec web python manage.py createsuperuser`. On Windows, use `Run.cmd` for subsequent launches.
 
-Review the opening, résumé and answers before approving a submission. Hosted Lever, Greenhouse and Ashby forms support browser submission. Custom forms can require manual completion. Check the employer receipt before retrying an uncertain submission.
+PostgreSQL holds the profile and application history. Gmail credentials live in a separate local Docker volume. Git and the Docker image exclude `.env` and `private/`.
 
-## Local data
+</details>
 
-The profile, evidence, watchlist and application history live in PostgreSQL. Gmail credentials live in a separate Docker volume. Keep your résumé, intake and per-opening answers under `private/`. Both this directory and `.env` are excluded from Git and the Docker image.
+## Run the tests
 
-## Tests
+The suite covers matching, discovery, inbox visibility and submission recovery. Submission tests simulate employer responses and email delivery.
 
-With the local database running, use `docker compose run --rm -T applicant python manage.py test --noinput`. The submission tests use fixtures and simulated deliveries.
+```sh
+docker compose run --rm -T applicant python manage.py test --noinput
+```
