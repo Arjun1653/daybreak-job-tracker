@@ -1,0 +1,53 @@
+from http.client import HTTPException
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from core.discovery import refresh
+from core.custom_careers import refresh_page
+from core.models import CompanyWatch, JobMatch, Profile
+
+
+class Command(BaseCommand):
+    help = "Refresh public boards and print active technical matches, internships first."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--board", action="append", help="Provider and public board slug, e.g. lever:fampay")
+        parser.add_argument("--profile", type=int)
+        parser.add_argument("--limit", type=int, default=8)
+
+    def handle(self, **options):
+        profiles = Profile.objects.exclude(search_preferences={})
+        if options["profile"]:
+            profiles = profiles.filter(pk=options["profile"])
+        if not profiles.exists():
+            raise CommandError("No configured search profile")
+        failed = []
+        watched = set(CompanyWatch.objects.filter(state="watching").values_list("board", flat=True))
+        disabled = set(CompanyWatch.objects.filter(state="disabled").values_list("board", flat=True)) - watched
+        existing = set(JobMatch.objects.filter(active=True).values_list("board", flat=True))
+        boards = options["board"] or sorted((set(settings.JOB_BOARDS) | watched | existing) - disabled - {""})
+        for board in boards:
+            if board.startswith("page:"):
+                try:
+                    changed = refresh_page(int(board.split(":")[1]))
+                    self.stdout.write(f"{board}: careers page {'changed' if changed else 'unchanged'}")
+                except (OSError, HTTPException, ValueError, CompanyWatch.DoesNotExist) as exc:
+                    failed.append(board)
+                    self.stderr.write(f"{board} refresh failed: {exc}")
+        boards = [board for board in boards if not board.startswith("page:")]
+        for profile in profiles:
+            for board in boards:
+                try:
+                    counts = refresh(profile, board)
+                except (OSError, HTTPException, ValueError, KeyError, TypeError) as exc:
+                    failed.append(board)
+                    self.stderr.write(f"{board} refresh failed: {exc}")
+                    continue
+                self.stdout.write(f"{board}: {sum(counts.values())} open, {counts['match']} matched, {counts['review']} need review")
+            shortlist = JobMatch.objects.filter(profile=profile, active=True, board__in=boards,
+                                                application__isnull=True).exclude(status="skip")
+            for job in shortlist[:max(0, options["limit"])]:
+                self.stdout.write(f"{job.status.upper()} | {job.title} | {job.location} | {job.url}\n  " + " / ".join(job.reasons))
+        if failed:
+            raise CommandError("Incomplete refresh: " + ", ".join(failed))

@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ section }} · Daybreak</title><link rel="stylesheet" href="{% url 'asset' 'workspace.css' %}"><script defer src="{% url 'asset' 'workspace.js' %}"></script></head>
+<body><div class="shell"><aside class="sidebar">
+<a href="{% url 'openings' %}" class="brand"><span class="brand-mark">{% include 'core/icon.html' with name='sun' %}</span><span class="brand-copy">Daybreak<small>Job search workspace</small></span></a>
+<nav class="nav" aria-label="Workspace"><a class="{% if section != 'Tracking' %}active{% endif %}" href="{% url 'openings' %}">{% include 'core/icon.html' with name='briefcase' %} Openings</a><a class="{% if section == 'Tracking' %}active{% endif %}" href="{% url 'tracking' %}">{% include 'core/icon.html' with name='layers' %} Application tracker</a></nav>
+<div class="user"><span class="avatar">{{ initials }}</span><div><strong>{{ profile.full_name|default:"Candidate" }}</strong><small>Personal workspace</small></div></div></aside>
+<main class="main"><div class="topbar"><span class="breadcrumb">{% include 'core/icon.html' with name='grid' %} Workspace <span>/</span> <strong>{{ section }}</strong></span><span class="live">Local workspace</span></div>
+{% for message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
+{% block content %}{% endblock %}</main></div></body></html>

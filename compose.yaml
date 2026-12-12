@@ -1,0 +1,85 @@
+services:
+  applicant:
+    profiles: ["apply"]
+    build:
+      context: .
+      target: applicant
+    env_file: .env
+    volumes:
+      - .:/app:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    command: python manage.py help apply_job
+
+  web:
+    image: daybreak-applicant
+    build:
+      context: .
+      target: applicant
+    command: python manage.py runserver 0.0.0.0:8000
+    environment:
+      DAYBREAK_GMAIL_DIR: /var/lib/daybreak-gmail
+    volumes:
+      - .:/app
+      - gmail_data:/var/lib/daybreak-gmail
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  worker:
+    image: daybreak-applicant
+    build:
+      context: .
+      target: applicant
+    command: celery -A config worker --loglevel=INFO
+    environment:
+      DAYBREAK_GMAIL_DIR: /var/lib/daybreak-gmail
+    volumes:
+      - .:/app
+      - gmail_data:/var/lib/daybreak-gmail
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  beat:
+    build: .
+    command: celery -A config beat --loglevel=INFO
+    volumes:
+      - .:/app
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-daybreak}
+      POSTGRES_USER: ${POSTGRES_USER:-daybreak}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+
+volumes:
+  gmail_data:
+  postgres_data:
+
