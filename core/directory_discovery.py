@@ -21,12 +21,17 @@ DIRECTORY = "https://yc-oss.github.io/api/companies/all.json"
 CAREER_HINTS = {"khatabook.com": "/en/hiring/"}
 
 
-def discover_directory(limit=8):
+def read_directory():
     request = Request(DIRECTORY, headers={"User-Agent": "Daybreak/0.1", "Accept": "application/json"})
     with urlopen(request, timeout=25) as response:
         data = json.load(response)
     if not isinstance(data, list) or not data:
         raise ValueError("Company directory returned no companies")
+    return data
+
+
+def discover_directory(limit=8):
+    data = read_directory()
     created = 0
     for company in data:
         region = " ".join(company.get("regions") or []) + " " + (company.get("all_locations") or "")

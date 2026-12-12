@@ -84,6 +84,20 @@ class JobMatch(models.Model):
         return self.title
 
 
+class DeletedOpeningKey(models.Model):
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["profile", "digest"], name="unique_deleted_opening_key")]
+
+
+class CompanyBackground(models.Model):
+    key = models.CharField(max_length=255, primary_key=True)
+    facts = models.JSONField(default=dict)
+    checked_at = models.DateTimeField()
+
+
 class InboxDismissal(models.Model):
     class Scope(models.TextChoices):
         OPENING = "opening", "This opening"

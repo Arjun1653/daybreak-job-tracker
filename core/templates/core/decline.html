@@ -1,0 +1,10 @@
+{% extends 'core/base.html' %}
+{% block content %}
+<header class="section-head"><div><h1>Delete this role?</h1><p>{{ job.company }} · {{ job.title }}</p></div></header>
+<form class="panel" method="post">{% csrf_token %}
+  <p>Daybreak will permanently delete this opening and skip it in future scans. Other roles at {{ job.company }} will still be eligible.</p>
+  <input type="hidden" name="url" value="{{ job.url }}">
+  <button class="btn primary" name="confirm" value="delete">Delete role</button>
+  <a class="btn" href="{% url 'openings' %}">Cancel</a>
+</form>
+{% endblock %}

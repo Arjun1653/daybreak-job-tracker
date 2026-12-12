@@ -15,6 +15,8 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from django.views.decorators.debug import sensitive_post_parameters
 
 from .application_browser import inspect_application
+from .deleted_openings import delete_opening
+from .company_background import attach_backgrounds
 from .mail_tracking import CLIENT, TOKEN, SEND, auth_url, connection_info, finish_auth, save_client, sync_connected_mail
 from .models import Application, DiscoveryRun, EvidenceItem, InboxDismissal, JobMatch, MailSync, Profile, TrackingEvent, WebApproval, SubmissionAttempt
 from .tasks import enqueue_scan
@@ -56,10 +58,30 @@ def openings(request):
              ("intern" if j.internship else "full") == kind) and
              query.casefold() in f"{j.company} {j.title} {j.location}".casefold()]
     page = Paginator(shown, 12).get_page(request.GET.get("page"))
+    attach_backgrounds(page.object_list)
     ctx.update(page=page, group=group, kind=kind, query=query, focused=len(eligible), matched=len(groups["match"]),
                review=len(groups["review"]), total=len(jobs), applied=Application.objects.count(),
                filters=[("focus","For you"),("match","Qualified"),("review","Needs review"),("all","All open")])
     return render(request, "core/openings.html", ctx)
+
+
+@require_http_methods(["GET", "POST"])
+def decline_opening(request, pk):
+    local(request)
+    job = get_object_or_404(JobMatch, pk=pk)
+    if request.method == "POST":
+        if request.POST.get("confirm") != "delete" or request.POST.get("url") != job.url:
+            return HttpResponseBadRequest("Review the current opening and confirm deletion.")
+        try:
+            delete_opening(job)
+        except ValueError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, "Role deleted. Future scans will skip this opening.")
+        return redirect("openings")
+    ctx = context("Delete role")
+    ctx["job"] = decorate(job, company_names())
+    return render(request, "core/decline.html", ctx)
 
 
 @require_POST
@@ -195,6 +217,7 @@ def job_detail(request, pk):
     available = inventory().filter(pk=pk).exists()
     ctx.update(job=decorate(job, company_names()), available=available, method=method, resume=RESUME, recipient=LANMEA_MAIL,
                answers=answers, questions=[])
+    attach_backgrounds([job])
     if method == "email":
         p = job.profile
         info = connection_info()

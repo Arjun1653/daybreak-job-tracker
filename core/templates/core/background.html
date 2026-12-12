@@ -1,0 +1,21 @@
+<details class="company-background"{% if expanded %} open{% endif %}>
+  <summary>Company background · {{ job.background.facts.method|default:"Pending check" }}</summary>
+  {% with facts=job.background.facts %}
+  {% if facts.summary %}<p>{{ facts.summary }}</p>{% endif %}
+  {% if facts.industry or facts.location or facts.team_size or facts.status or facts.batch %}
+  <dl>
+    {% if facts.industry %}<dt>Industry</dt><dd>{{ facts.industry }}</dd>{% endif %}
+    {% if facts.location %}<dt>Company location</dt><dd>{{ facts.location }}</dd>{% endif %}
+    {% if facts.team_size %}<dt>Reported team size</dt><dd>{{ facts.team_size }}</dd>{% endif %}
+    {% if facts.status %}<dt>Directory status</dt><dd>{{ facts.status }}</dd>{% endif %}
+    {% if facts.batch %}<dt>YC batch</dt><dd>{{ facts.batch }}</dd>{% endif %}
+  </dl>
+  {% endif %}
+  {% if facts.method == "Directory name match" %}<p>The directory name matches. The connection to this hiring page still needs confirmation.</p>{% endif %}
+  {% if facts.method == "Website name match" %}<p>The website names this business. Its connection to this hiring page still needs confirmation.</p>{% endif %}
+  {% if facts.method == "Background unconfirmed" %}<p>No unique directory profile or corroborated company website was found.</p>{% endif %}
+  {% if not job.background %}<p>The next scan will check available company sources.</p>{% endif %}
+  {% if facts.source %}<a href="{{ facts.source }}" target="_blank" rel="noreferrer">{{ facts.source_label }}</a>{% endif %}
+  {% if job.background %}<small>Checked {{ job.background.checked_at|date:"j M Y" }}</small>{% endif %}
+  {% endwith %}
+</details>

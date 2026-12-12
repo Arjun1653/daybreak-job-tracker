@@ -7,6 +7,8 @@ from core.discovery import refresh
 from core.custom_careers import refresh_page
 from core.models import CompanyWatch, JobMatch, Profile
 from core.workspace import visible_openings
+from core.company_background import attach_backgrounds, refresh_backgrounds
+from core.workspace import company_names, decorate
 
 
 class Command(BaseCommand):
@@ -46,11 +48,21 @@ class Command(BaseCommand):
                     self.stderr.write(f"{board} refresh failed: {exc}")
                     continue
                 self.stdout.write(f"{board}: {sum(counts.values())} open, {counts['match']} matched, {counts['review']} need review")
-            shortlist = JobMatch.objects.filter(profile=profile, active=True, board__in=boards,
-                                                application__isnull=True).exclude(status="skip")
+            active = JobMatch.objects.filter(profile=profile, active=True, board__in=boards)
+            problems = refresh_backgrounds(active)
+            for problem in problems:
+                self.stderr.write(problem)
+            failed.extend(problems)
+            shortlist = active.filter(application__isnull=True).exclude(status="skip")
             if options["limit"] <= 0:
                 continue
-            for job in visible_openings(shortlist)[:options["limit"]]:
+            names = company_names()
+            selected = [decorate(job, names) for job in visible_openings(shortlist)[:options["limit"]]]
+            for job in attach_backgrounds(selected):
                 self.stdout.write(f"{job.status.upper()} | {job.title} | {job.location} | {job.url}\n  " + " / ".join(job.reasons))
+                if job.background:
+                    facts = job.background.facts
+                    self.stdout.write("  Company background: " + " · ".join(filter(None, [
+                        facts["method"], facts.get("summary"), facts.get("source"), str(job.background.checked_at.date())])))
         if failed:
             raise CommandError("Incomplete refresh: " + ", ".join(failed))

@@ -2,8 +2,8 @@
 <a class="pill" href="{% url 'openings' %}">Back to openings</a><div class="section-head"><div><div class="company-row"><span class="monogram">{{ job.monogram }}</span><span class="company">{{ job.company }}</span></div><h1>{{ job.title }}</h1><p>{{ job.location }} · {% if job.internship %}Internship{% else %}Full-time{% endif %} · {{ job.pay|default:"Pay unverified" }}</p></div></div>
 {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
 <div class="panel"><h2>Match details</h2><ul>{% for reason in job.reasons %}<li>{{ reason }}</li>{% endfor %}</ul><a class="btn small" href="{{ job.url }}" rel="noreferrer" target="_blank">{% include 'core/icon.html' with name='link' %} Original listing</a>
-{% if available %}<a class="btn small" href="{% url 'hide_opening' job.pk %}">Hide from inbox…</a>{% endif %}
-<details><summary>Job description</summary><p>{{ job.description|linebreaksbr }}</p></details></div>
+{% if available %}<a class="btn small" href="{% url 'hide_opening' job.pk %}">Hide from inbox…</a> <a class="btn small" href="{% url 'decline_opening' job.pk %}">Do not want to apply</a>{% endif %}
+{% include 'core/background.html' with expanded=True %}<details><summary>Job description</summary><p>{{ job.description|linebreaksbr }}</p></details></div>
 {% if available and job.board == 'careers:go-careers' %}<p class="notice">This is an index listing. Approval is available on the verified employer posting.</p>
 {% elif available and job.status != 'skip' %}<div class="section-head"><h2>{% if sealed %}Confirm application{% else %}Application review{% endif %}</h2></div><div class="panel">
 <p><strong>{{ job.company }}</strong> · {{ job.title }}<br>Résumé · {{ resume }}</p>

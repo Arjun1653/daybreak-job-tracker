@@ -32,6 +32,44 @@ class DashboardTests(TestCase):
         self.detail = reverse("detail", args=[self.job.pk])
         self.approve = reverse("approve", args=[self.job.pk])
 
+    def test_delete_removes_duplicate_rows_and_skips_rediscovery(self):
+        from .boards import Posting
+        from .discovery import refresh
+        from .test_discovery import PREFS
+
+        profile = self.job.profile
+        profile.search_preferences = PREFS
+        profile.save()
+        other_profile = Profile.objects.create(full_name="Second candidate", search_preferences=PREFS)
+        original = self.job.url
+        clone = JobMatch.objects.get(pk=self.job.pk)
+        clone.pk = None
+        clone.posting_id = "mirror"
+        clone.url = original + "/?utm_source=feed"
+        clone.save()
+        action = reverse("decline_opening", args=[self.job.pk])
+        self.assertContains(self.client.get(action), "Delete this role?")
+        self.assertEqual(self.client.post(action).status_code, 400)
+        self.assertEqual(JobMatch.objects.count(), 2)
+        self.client.post(action, {"confirm": "delete", "url": original})
+        self.assertFalse(JobMatch.objects.exists())
+        self.assertFalse(InboxDismissal.objects.exists())
+        roles = [Posting("123", "Software Intern", original + "-moved", "Pune", ""),
+                 Posting("new-id", "Software Intern", original + "?utm_source=new", "Pune", ""),
+                 Posting("other", "Another Intern", original + "-unrelated", "Pune", "")]
+        with patch("core.discovery.fetch", return_value=roles):
+            refresh(profile, self.job.board)
+            refresh(other_profile, self.job.board)
+        self.assertEqual(list(JobMatch.objects.filter(profile=profile).values_list("posting_id", flat=True)), ["other"])
+        self.assertEqual(JobMatch.objects.filter(profile=other_profile).count(), 3)
+
+    def test_delete_preserves_tracked_application(self):
+        Application.objects.create(job=self.job, applied_on=timezone.localdate())
+        response = self.client.post(reverse("decline_opening", args=[self.job.pk]),
+                                    {"confirm": "delete", "url": self.job.url}, follow=True)
+        self.assertContains(response, "has application activity")
+        self.assertTrue(JobMatch.objects.filter(pk=self.job.pk).exists())
+
     @patch("core.dashboard.fulfill_approval.delay")
     def test_hidden_opening_persists_across_refresh_and_blocks_old_preview(self, delay):
         preview = self.client.post(self.detail, {"label": "Email body", "value": "Test"})

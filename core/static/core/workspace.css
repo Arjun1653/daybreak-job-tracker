@@ -138,6 +138,13 @@ summary { font-weight: 620; }
 .scope-options { display: grid; gap: .55rem; padding: 0; margin: 0 0 1.1rem; border: 0; }
 .scope-options legend { margin-bottom: .5rem; font-weight: 620; }
 .card-footer { flex-wrap: wrap; }
+.company-background { font-size: .88rem; margin: .25rem 0 .85rem; }
+.company-background summary { color: var(--ink); }
+.company-background p { margin: .55rem 0; }
+.company-background dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .8rem; }
+.company-background dt, .company-background small { color: var(--muted); }
+.company-background dd { margin: 0; }
+.company-background small { display: block; }
 .muted, .subtle { color: var(--muted); }
 @media (min-width: 1600px) {
   .jobs { grid-template-columns: repeat(3,minmax(0,1fr)); }

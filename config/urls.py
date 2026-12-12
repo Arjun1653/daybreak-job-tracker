@@ -10,6 +10,7 @@ urlpatterns = [
     path("scan/status/", ui.status, name="scan_status"),
     path("openings/<int:pk>/", ui.job_detail, name="detail"),
     path("openings/<int:pk>/hide/", ui.hide_opening, name="hide_opening"),
+    path("openings/<int:pk>/delete/", ui.decline_opening, name="decline_opening"),
     path("hidden/", ui.hidden_items, name="hidden_items"),
     path("hidden/<int:pk>/", ui.change_dismissal, name="change_dismissal"),
     path("openings/<int:pk>/approve/", ui.approve, name="approve"),

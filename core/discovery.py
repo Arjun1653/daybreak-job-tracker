@@ -5,7 +5,8 @@ from django.utils import timezone
 
 from .boards import fetch
 from .matching import evaluate
-from .models import JobMatch, Profile
+from .deleted_openings import identifiers
+from .models import DeletedOpeningKey, JobMatch, Profile
 
 
 def refresh(profile, board):
@@ -16,12 +17,15 @@ def refresh(profile, board):
     skills = list(profile.evidence.filter(category="skill").values_list("subject", flat=True))
     for post in posts:
         result = evaluate(post, profile.search_preferences, skills)
-        counts[result["status"]] += 1
         rows.append(JobMatch(profile=profile, board=board, posting_id=post.key, title=post.title,
                              location=post.location, url=post.url, description=post.description,
                              last_seen=started, **result))
     with transaction.atomic():
         Profile.objects.select_for_update().get(pk=profile.pk)
+        deleted = set(DeletedOpeningKey.objects.filter(profile=profile).values_list("digest", flat=True))
+        if deleted:
+            rows = [row for row in rows if deleted.isdisjoint(identifiers(board, row.posting_id, row.url))]
+        counts.update(row.status for row in rows)
         previous = JobMatch.objects.filter(profile=profile, board=board)
         if previous.filter(last_seen__gt=started).exists():
             return counts
