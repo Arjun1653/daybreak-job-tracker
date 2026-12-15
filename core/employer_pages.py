@@ -11,6 +11,10 @@ from bs4 import BeautifulSoup
 from .career_pages import CRAWLER_NAME
 
 
+class EmployerPageGone(ValueError):
+    """The employer returned a definitive missing-page status."""
+
+
 class EmployerRedirect(ValueError):
     def __init__(self, destination):
         self.destination = destination
@@ -85,6 +89,8 @@ def employer_reader(home):
 
     def read(url):
         final, status, body = follow(url)
+        if status in (404, 410):
+            raise EmployerPageGone(f"Employer page returned {status}")
         if status != 200:
             raise ValueError(f"Employer page returned {status}")
         soup = BeautifulSoup(body, "html.parser")

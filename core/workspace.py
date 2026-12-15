@@ -21,7 +21,7 @@ def company_names():
     names = {"lanmea": "Lanmea", "mytribe": "mytribe", "josys": "Josys", "fampay": "Fam",
              "fourkites": "FourKites", "hevodata": "Hevo Data", "sarvam": "Sarvam"}
     for board, company in CompanyWatch.objects.filter(state="watching").exclude(board="").values_list("board", "company"):
-        if len(company) < 65:
+        if len(company) < 65 or board.startswith("workday:"):
             names[board] = company
     return names
 

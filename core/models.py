@@ -166,6 +166,7 @@ class SubmissionAttempt(models.Model):
 
 
 class DiscoveryRun(models.Model):
+    search_stats = models.JSONField(default=dict, blank=True)
     started_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True)
     state = models.CharField(max_length=16, default="queued")

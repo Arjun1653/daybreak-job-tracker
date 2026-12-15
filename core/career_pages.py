@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from django.utils import timezone
 
 from .boards import Posting, plain
+from .scan_session import scan_read
 
 
 SITES = {
@@ -26,6 +27,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+@scan_read
 def read_page(url):
     req = Request(url, headers={"User-Agent": CRAWLER_NAME + "/0.1 (personal job discovery)"})
     with build_opener(NoRedirect()).open(req, timeout=15) as response:
@@ -89,6 +91,7 @@ def employer_job(slug, url, soup, today):
     return Posting(urlsplit(url).path, heading.get_text(" ", strip=True), url, loc.group() if loc else "", body)
 
 
+@scan_read
 def fetch_careers(slug):
     base = SITES[slug]
     robots = RobotFileParser()

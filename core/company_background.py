@@ -12,11 +12,14 @@ from .career_pages import SITES
 from .directory_discovery import read_directory
 from .employer_pages import employer_reader
 from .models import CompanyBackground, CompanyWatch
+from .scan_session import SearchPaused
 from .verify_leads import home_candidates, job_nodes, linked_board, words
 from .workspace import company_names, employer
 
 
 def background_key(job, company):
+    if job.board.startswith("workday:"):
+        return "workday:" + company.strip().casefold()
     if job.board == "careers:go-careers":
         return "index:" + company.strip().casefold()
     return job.board
@@ -161,6 +164,9 @@ def refresh_backgrounds(jobs, *, force=False):
         if facts["method"] == "Background unconfirmed" and search_available:
             try:
                 facts = search_company_website(company) or facts
+            except SearchPaused as exc:
+                problems.append(str(exc))
+                search_available = False
             except HTTPError as exc:
                 search_available = exc.code not in {401, 402, 403, 429, 432, 433}
                 problems.append(f"Company background search returned HTTP {exc.code}.")

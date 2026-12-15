@@ -9,7 +9,9 @@ from .company_discovery import discover_companies
 from .web_discovery import run_web_discovery
 from .verify_leads import verify_pending
 from .directory_discovery import discover_directory
+from .internship_feeds import discover_internships
 from .models import DiscoveryRun
+from .scan_session import scan_session
 from .web_apply import fulfill_approval  # Register the dashboard submission task with the worker.
 
 
@@ -32,12 +34,28 @@ def discover_jobs(run_id=None):
         run_id = run.pk
     if not DiscoveryRun.objects.filter(pk=run_id, state="queued").update(state="running"):
         return run_id
+    with scan_session() as stats:
+        problems = scan_sources()
+    try:
+        from .mail_tracking import sync_connected_mail
+        sync_connected_mail()
+    except Exception:
+        problems.append("Gmail refresh failed. Check the connection in Tracking.")
+        logging.exception("Mailbox refresh failed")
+    DiscoveryRun.objects.filter(pk=run_id, state="running").update(
+        state="partial" if problems else "complete", finished_at=timezone.now(),
+        detail="\n".join(dict.fromkeys(problems))[:4000], search_stats=stats)
+    return run_id
+
+
+def scan_sources():
     problems = []
     for label, action in [("Company directory", discover_directory), ("Web search", run_web_discovery),
-                          ("Internship index", discover_companies), ("Lead verification", verify_pending)]:
+                          ("Internship feeds", discover_internships), ("Internship index", discover_companies),
+                          ("Lead verification", verify_pending)]:
         try:
             outcome = action()
-            if label == "Web search" and outcome:
+            if isinstance(outcome, list):
                 problems.extend(outcome)
         except Exception as exc:
             problems.append(f"{label}: {exc}")
@@ -47,15 +65,7 @@ def discover_jobs(run_id=None):
         call_command("discover_jobs", limit=0, stderr=errors)
     except Exception as exc:
         problems.append(errors.getvalue().strip() or str(exc))
-    try:
-        from .mail_tracking import sync_connected_mail
-        sync_connected_mail()
-    except Exception:
-        problems.append("Gmail refresh failed. Check the connection in Tracking.")
-        logging.exception("Mailbox refresh failed")
-    DiscoveryRun.objects.filter(pk=run_id, state="running").update(
-        state="partial" if problems else "complete", finished_at=timezone.now(), detail="\n".join(problems)[:4000])
-    return run_id
+    return problems
 
 
 def enqueue_scan():

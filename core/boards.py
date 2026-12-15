@@ -6,6 +6,8 @@ from html import unescape
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from .scan_session import scan_read
+
 
 @dataclass
 class Posting:
@@ -29,11 +31,15 @@ def read_json(url):
         return json.load(response)
 
 
+@scan_read
 def fetch(board):
     source, slug = board.split(":", 1)
     if not re.fullmatch(r"[A-Za-z0-9_-]+", slug):
         raise ValueError("Invalid board name")
     posts = []
+    if source == "workday":
+        from .internship_feeds import workday_watch
+        return workday_watch(board)
     if source == "screenloop":
         from .screenloop import internships
         return internships(slug)

@@ -6,12 +6,19 @@ from django.utils import timezone
 from .boards import fetch
 from .matching import evaluate
 from .deleted_openings import identifiers
+from .internship_feeds import indexed_paths, posting_path
 from .models import DeletedOpeningKey, JobMatch, Profile
+from .scan_session import board_read_time
 
 
 def refresh(profile, board):
     started = timezone.now()
     posts = fetch(board)
+    started = board_read_time(fetch, board, started)
+    if board.startswith(("lever:", "ashby:", "greenhouse:")):
+        paths = indexed_paths(board)
+        if paths:
+            posts = [post for post in posts if posting_path(post.url) in paths]
     counts = Counter()
     rows = []
     skills = list(profile.evidence.filter(category="skill").values_list("subject", flat=True))

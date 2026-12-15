@@ -1,14 +1,16 @@
+from datetime import timedelta
 from http.client import HTTPException
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
 
 from core.discovery import refresh
 from core.custom_careers import refresh_page
 from core.models import CompanyWatch, JobMatch, Profile
-from core.workspace import visible_openings
+from core.scan_session import current_scan
 from core.company_background import attach_backgrounds, refresh_backgrounds
-from core.workspace import company_names, decorate
+from core.workspace import company_names, decorate, visible_openings
 
 
 class Command(BaseCommand):
@@ -30,15 +32,29 @@ class Command(BaseCommand):
         disabled = set(CompanyWatch.objects.filter(state="disabled").values_list("board", flat=True)) - watched
         existing = set(JobMatch.objects.filter(active=True).values_list("board", flat=True))
         boards = options["board"] or sorted((set(settings.JOB_BOARDS) | watched | existing) - disabled - {""})
+        if not options["board"]:
+            recent = set(CompanyWatch.objects.filter(
+                state="watching", board__startswith="page:",
+                verified_at__gte=timezone.now() - timedelta(hours=12),
+            ).values_list("board", flat=True))
+            boards = [board for board in boards if board not in recent]
+            scan = current_scan.get()
+            if scan:
+                scan["stats"]["recent_pages"] = len(recent)
+        upgrades = set()
         for board in boards:
             if board.startswith("page:"):
                 try:
                     changed = refresh_page(int(board.split(":")[1]))
+                    if changed:
+                        updated = CompanyWatch.objects.get(pk=int(board.split(":")[1]))
+                        if updated.state == "watching" and updated.board and updated.board != board:
+                            upgrades.add(updated.board)
                     self.stdout.write(f"{board}: careers page {'changed' if changed else 'unchanged'}")
                 except (OSError, HTTPException, ValueError, CompanyWatch.DoesNotExist) as exc:
                     failed.append(board)
                     self.stderr.write(f"{board} refresh failed: {exc}")
-        boards = [board for board in boards if not board.startswith("page:")]
+        boards = sorted(board for board in set(boards) | upgrades if not board.startswith("page:"))
         for profile in profiles:
             for board in boards:
                 try:

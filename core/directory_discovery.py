@@ -3,16 +3,18 @@ import json
 import logging
 import re
 from copy import copy
+from datetime import timedelta
 from urllib.parse import urljoin, urlsplit, urldefrag
 from urllib.request import Request, urlopen
 
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from .boards import fetch
 from .custom_careers import HIRING, career_snapshot, detail_links, hosted_index, indexed_posts
 from .employer_pages import EmployerRedirect, employer_reader, employer_url
-from .models import CompanyWatch
+from .models import CompanyWatch, Profile
+from .scan_session import scan_read
 from .verify_leads import job_nodes, linked_board, words
 
 logger = logging.getLogger(__name__)
@@ -21,6 +23,7 @@ DIRECTORY = "https://yc-oss.github.io/api/companies/all.json"
 CAREER_HINTS = {"khatabook.com": "/en/hiring/"}
 
 
+@scan_read
 def read_directory():
     request = Request(DIRECTORY, headers={"User-Agent": "Daybreak/0.1", "Accept": "application/json"})
     with urlopen(request, timeout=25) as response:
@@ -33,6 +36,12 @@ def read_directory():
 def discover_directory(limit=8):
     data = read_directory()
     created = 0
+    priorities = {}
+    cities = {}
+    for prefs in Profile.objects.exclude(search_preferences={}).values_list("search_preferences", flat=True):
+        ranked = prefs["onsite_or_hybrid_cities_ranked"]
+        for position, city in enumerate(ranked):
+            cities[city.casefold()] = max(cities.get(city.casefold(), 0), len(ranked) - position)
     for company in data:
         region = " ".join(company.get("regions") or []) + " " + (company.get("all_locations") or "")
         if company.get("status") != "Active" or not re.search(r"\b(india|bengaluru|bangalore|hyderabad|pune|mumbai)\b", region, re.I):
@@ -50,8 +59,20 @@ def discover_directory(limit=8):
                       "last_seen": timezone.now()},
         )
         created += int(new)
-    pending = CompanyWatch.objects.filter(state="review", source_url__startswith="https://www.ycombinator.com/companies/")
-    for item in pending.order_by(F("verified_at").asc(nulls_first=True), "pk")[:limit]:
+        locations = region.casefold().replace("bangalore", "bengaluru")
+        city_score = max((weight for city, weight in cities.items() if city in locations), default=0)
+        priorities[source] = (bool(company.get("isHiring") or company.get("is_hiring")), city_score)
+    pending = CompanyWatch.objects.filter(
+        Q(verified_at__isnull=True) | Q(verified_at__lt=timezone.now() - timedelta(days=7)),
+        state="review", source_url__in=priorities,
+    ).order_by(F("verified_at").asc(nulls_first=True), "pk")
+    # Keep one place for the oldest unchecked employer outside the top picks.
+    queue = list(pending)
+    ranked = sorted(queue, key=lambda item: priorities[item.source_url], reverse=True)
+    selected = ranked[:max(0, limit - 1)] if limit > 1 else ranked[:max(0, limit)]
+    if limit > 1 and len(queue) > len(selected):
+        selected.append(next(item for item in queue if item not in selected))
+    for item in selected:
         check_directory_company(item)
     return created
 

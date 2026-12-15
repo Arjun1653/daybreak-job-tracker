@@ -6,6 +6,16 @@
 <div class="hero-art" aria-hidden="true"><i class="orbit"></i><i class="sun"></i><i class="ridge"></i></div></header>
 <div class="stats">{% include 'core/stat.html' with label='Open positions' value=total icon='briefcase' %}{% include 'core/stat.html' with label='Qualified matches' value=matched icon='check' %}{% include 'core/stat.html' with label='Needs review' value=review icon='filter' %}{% include 'core/stat.html' with label='Applications' value=applied icon='layers' %}</div>
 {% if run.detail %}<details class="notice"><summary>Scan coverage is incomplete</summary><p>{{ run.detail|linebreaksbr }}</p></details>{% endif %}
+{% if run.search_stats %}<details class="panel">
+  <summary>Search activity · {{ run.search_stats.search_requests }} search requests · {{ run.search_stats.reused_reads }} reused results</summary>
+  {% with feeds=run.search_stats.internship_feeds %}
+  {% if feeds %}<p><strong>India internship feeds</strong> · {{ feeds.listings|default:0 }} listings · {{ feeds.checked|default:0 }} employer checks · {{ feeds.added|default:0 }} new openings to monitor{% if feeds.unavailable %} · {{ feeds.unavailable }} unavailable{% endif %}</p>{% endif %}
+  {% endwith %}
+  {% if run.search_stats.recent_pages %}<p>Skipped {{ run.search_stats.recent_pages }} careers page{{ run.search_stats.recent_pages|pluralize }} checked in the last 12 hours.</p>{% endif %}
+  {% for query in run.search_stats.queries %}
+    <p><strong>{{ query.family|capfirst }}</strong> · {{ query.results }} results · {{ query.boards }} new verified board{{ query.boards|pluralize }} · {{ query.leads }} new lead{{ query.leads|pluralize }} for review</p>
+  {% endfor %}
+</details>{% endif %}
 <section aria-labelledby="opps"><div class="section-head"><div><h2 id="opps">Opportunity inbox</h2><p>Review the role and its application before approving.</p></div><a class="btn small" href="{% url 'hidden_items' %}">Hidden items</a></div>
 <div class="toolbar"><nav class="filters" aria-label="Match filters">{% for key,label in filters %}<a class="pill {% if key == group %}active{% endif %}" href="?group={{ key }}&amp;q={{ query|urlencode }}&amp;kind={{ kind|urlencode }}">{{ label }}</a>{% endfor %}</nav>
 <form class="filters" method="get" role="search"><input type="hidden" name="group" value="{{ group }}"><input type="search" name="q" value="{{ query }}" placeholder="Search openings" aria-label="Search openings"><select name="kind" aria-label="Role type"><option value="">All types</option><option value="intern" {% if kind == 'intern' %}selected{% endif %}>Internships</option><option value="full" {% if kind == 'full' %}selected{% endif %}>Full-time</option></select><button class="btn small" aria-label="Apply search and filters">{% include 'core/icon.html' with name='search' %}</button></form></div>

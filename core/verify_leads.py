@@ -2,10 +2,12 @@
 import json
 import logging
 import re
+from datetime import timedelta
+from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 
 from django.conf import settings
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from .boards import Posting, fetch, plain
@@ -14,7 +16,8 @@ from .employer_pages import employer_reader
 from .matching import INTERN, evaluate, pay_bounds
 from .models import CompanyWatch, JobMatch, Profile
 from .screenloop import internships
-from .web_discovery import search
+from .scan_session import SearchPaused
+from .web_discovery import lead_identity, search
 
 logger = logging.getLogger(__name__)
 KNOWN = {"lexsi labs": "https://lexsi.ai/"}
@@ -25,11 +28,16 @@ def words(s):
 
 
 def identity(lead):
+    if lead.verification.get("employer") and lead.verification.get("role"):
+        return lead.verification["employer"], lead.verification["role"]
+    parsed = lead_identity(lead.company)
+    if parsed:
+        return parsed["employer"], parsed["role"]
     # Human-readable web result titles or a company name from the internship index.
     match = re.match(r"(.+?)\s+at\s+(.+?)(?:\s*[|•–—]\s*|$)", lead.company, re.I)
     if match and INTERN.search(match[1]):
         return match[2].strip(), match[1].strip()
-    job = JobMatch.objects.filter(url=lead.source_url, internship=True).first()
+    job = JobMatch.objects.filter(url=lead.source_url, internship=True, active=True).first()
     return (lead.company, job.title) if job else ("", "")
 
 
@@ -104,11 +112,12 @@ def structured_post(url, job):
     salary = job.get("baseSalary") or {}
     amount = salary.get("value", {}) if isinstance(salary, dict) else {}
     pay = ""
-    if isinstance(salary, dict) and isinstance(amount, dict) and salary.get("currency") == "INR" and str(amount.get("unitText", "")).upper() == "MONTH":
+    period = str(amount.get("unitText", "")).lower() if isinstance(amount, dict) else ""
+    if isinstance(salary, dict) and salary.get("currency") == "INR" and period in {"month", "year"}:
         low = amount.get("minValue", amount.get("value"))
         high = amount.get("maxValue", low)
         if isinstance(low, (int, float)) and isinstance(high, (int, float)):
-            pay = f"INR {low}-{high} per month"
+            pay = f"INR {low}-{high} per {period}"
     employment = job.get("employmentType") or ""
     if isinstance(employment, list):
         employment = ", ".join(employment)
@@ -168,19 +177,21 @@ def resolve(lead, profiles):
                 for job in posts:
                     if words(job.title) != words(title):
                         continue
-                    evidence.update(posting=job.url, location=job.location, result="Employer did not disclose comparable monthly INR pay")
+                    internship = bool(INTERN.search(job.title + " " + job.employment))
+                    evidence.update(posting=job.url, location=job.location, result="Employer did not disclose comparable INR pay")
                     if re.search(r"\b(?:applications (?:are )?closed|no longer accepting applications|position has been filled)\b", job.description, re.I):
                         evidence["result"] = "Official role closed"
                         continue
-                    structured = pay_bounds(job.compensation, True)
-                    described = pay_bounds(job.description, True)
+                    structured = pay_bounds(job.compensation, internship)
+                    described = pay_bounds(job.description, internship)
                     if structured and described and structured[:2] != described[:2]:
                         evidence["result"] = "Conflicting pay amounts on official posting"
                         return {**changes, "verification": evidence}
                     pay = structured or described
                     if pay:
-                        evidence.update(quote=pay[2], monthly_low=pay[0], monthly_high=pay[1],
-                                        result="Pay or eligibility needs review")
+                        period = "monthly" if internship else "annual"
+                        evidence.update(quote=pay[2], result="Pay or eligibility needs review")
+                        evidence[period + "_low"], evidence[period + "_high"] = pay[:2]
                         conditional = re.search(r"(?:performance.based|milestone.based|incentive.only|up to).{0,65}(?:stipend|₹|INR)|(?:stipend|₹|INR).{0,65}(?:performance.based|milestone.based)", job.description, re.I)
                         if not conditional and any(evaluate(job, p.search_preferences)["status"] == "match" for p in profiles):
                             changes.update(board=board or f"official:{lead.pk}", state="watching", stipend=pay[2][:200])
@@ -197,9 +208,33 @@ def verify_pending(limit=8, term=None):
         source_url__startswith="https://www.ycombinator.com/companies/")
     if term:
         leads = leads.filter(company__icontains=term)
-    for lead in leads.order_by(F("verified_at").asc(nulls_first=True), "pk")[:limit]:
+    else:
+        leads = leads.filter(Q(verified_at__isnull=True) | Q(verified_at__lt=timezone.now() - timedelta(days=2)))
+    candidates = []
+    for lead in leads.order_by(F("verified_at").asc(nulls_first=True), "pk"):
+        company, title = identity(lead)
+        if not company or not title:
+            continue
+        quote = pay_bounds(lead.stipend, True)
+        candidates.append((lead, words(company), words(title), quote[0] if quote else 0))
+    candidates.sort(key=lambda row: (row[0].verified_at is None, bool(row[0].verification.get("homepage")), row[3]),
+                    reverse=True)
+    seen = set()
+    for lead, company, title, _ in candidates:
+        if len(seen) >= limit:
+            break
+        if (company, title) in seen:
+            continue
+        seen.add((company, title))
         try:
             changes = resolve(lead, profiles)
+        except SearchPaused as exc:
+            return [str(exc)]
+        except HTTPError as exc:
+            if exc.code in (401, 402, 403, 429, 432, 433) and exc.url and urlsplit(exc.url).hostname in {
+                    "api.tavily.com", "api.search.brave.com"}:
+                return [f"Web search returned HTTP {exc.code}."]
+            changes = {"verification": {**lead.verification, "result": f"Employer returned HTTP {exc.code}"}}
         except Exception as exc:
             logger.warning("Lead %d verification deferred: %s", lead.pk, exc)
             changes = {"verification": {**lead.verification, "result": "Source unavailable; retry pending"}}

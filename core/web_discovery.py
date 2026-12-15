@@ -1,6 +1,7 @@
 """Search public job pages and add supported boards to the watchlist."""
 import json
 import logging
+import re
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -10,18 +11,17 @@ from django.utils import timezone
 
 from .boards import fetch
 from .company_discovery import ats_board
-from .matching import evaluate, pay_bounds
-from .models import CompanyWatch, Profile
+from .deleted_openings import identifiers
+from .matching import FRESHER, INTERN, TECH, evaluate, pay_bounds
+from .models import CompanyWatch, DeletedOpeningKey, Profile
+from .scan_session import SearchPaused, current_scan, provider_request
+from .search_plan import query_plan
+from .workspace import opening_key
 
 logger = logging.getLogger(__name__)
-QUERIES = (
-    '"software engineer intern" stipend "per month" Bengaluru Hyderabad India',
-    '"AI intern" stipend "per month" Pune Mumbai remote India',
-    '"software engineering internship" "30,000" OR "40,000" OR "50,000" India',
-    '"backend intern" stipend per month India careers',
-)
 
 
+@provider_request
 def search(query, key):
     if not key:
         payload = {"query": query, "search_depth": "basic", "max_results": 10}
@@ -37,19 +37,83 @@ def search(query, key):
         return json.load(response).get("web", {}).get("results", [])
 
 
+def candidate_url(raw):
+    try:
+        parsed = urlsplit(raw)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.port not in (None, 443)
+                or parsed.username is not None or parsed.password is not None or len(raw) > 2048):
+            return ""
+    except (ValueError, TypeError):
+        return ""
+    host, path, query = opening_key(raw)
+    return urlunsplit(("https", host, path or "/", query, ""))
+
+
+def result_priority(item):
+    """Spend feed lookups on technical, entry-level results before generic boards."""
+    title = item.get("title") or ""
+    text = title + " " + (item.get("description") or "")
+    return (bool(INTERN.search(title)), bool(TECH.search(title)), bool(FRESHER.search(text)),
+            bool(pay_bounds(text, True) or pay_bounds(text, False)))
+
+
+def lead_identity(title):
+    headline = re.split(r"\s*(?:[|•₹]|https?://|\bINR\b)", title, maxsplit=1, flags=re.I)[0].strip()
+    match = re.fullmatch(r"(.{2,100}?)\s+at\s+(.{2,65})", headline, re.I)
+    if match:
+        role, company = match.groups()
+    else:
+        match = re.fullmatch(r"(.{2,65}?)\s+(?:is\s+)?hiring(?:\s+for)?\s*[:\-–]?\s+(.{2,100})", headline, re.I)
+        if not match:
+            return {}
+        company, role = match.groups()
+    role = re.split(r"\s+(?:in|for|[-–—])\s+", role, maxsplit=1, flags=re.I)[0]
+    company = re.split(r"\s+(?:in|for|[-–—])\s+", company, maxsplit=1, flags=re.I)[0]
+    if not TECH.search(role) or not re.fullmatch(r"[\w &.'+-]{2,65}", company):
+        return {}
+    return {"employer": company.strip(), "role": role.strip()}
+
+
+def useful_lead(title, snippet, profiles):
+    text = title + " " + snippet
+    if re.search(r"\b(?:salaries|salary (?:guide|survey|report)|average (?:pay|salary)|interview questions)\b", title, re.I):
+        return False
+    if re.search(r"\b(?:applications? closed|application fee|unpaid|whatsapp|telegram)\b", text, re.I):
+        return False
+    if re.search(r"\b(?:internship|hiring|opening|batch)\s+(20\d{2})\b", title, re.I):
+        if max(map(int, re.findall(r"\b20\d{2}\b", title))) < timezone.localdate().year:
+            return False
+    internship = bool(INTERN.search(title))
+    if not internship and not (FRESHER.search(text) and lead_identity(title)):
+        return False
+    quote = pay_bounds(snippet, internship) or pay_bounds(title, internship)
+    if not quote:
+        return False
+    if internship:
+        return any(quote[0] >= p.search_preferences["internship"]["minimum_monthly_inr"] for p in profiles)
+    return any(quote[0] > p.search_preferences["full_time"]["annual_inr_must_exceed"] for p in profiles)
+
+
 def run_web_discovery():
-    key = settings.BRAVE_SEARCH_API_KEY
     profiles = list(Profile.objects.exclude(search_preferences={}))
     if not profiles:
-        return
-    seen, verified = set(), {}
+        return []
+    deleted = {p.pk: set(DeletedOpeningKey.objects.filter(profile=p).values_list("digest", flat=True))
+               for p in profiles}
+    watches = CompanyWatch.objects.exclude(board="").values_list("board", "state")
+    known = set(settings.JOB_BOARDS) | {board for board, state in watches if state in {"watching", "disabled"}}
+    seen = set()
+    checked = set()
     failures = set()
-    for query in QUERIES:
+    scan = current_scan.get()
+    for family, query in query_plan(profiles):
         try:
-            results = search(query, key)
+            results = search(query, settings.BRAVE_SEARCH_API_KEY)
+        except SearchPaused as exc:
+            failures.add(str(exc))
+            break
         except HTTPError as exc:
             failures.add(f"Web search returned HTTP {exc.code}.")
-            logger.warning("Web search returned HTTP %s", exc.code)
             if exc.code in (401, 402, 403, 429, 432, 433):
                 break
             continue
@@ -57,41 +121,67 @@ def run_web_discovery():
             failures.add("Some web searches did not complete.")
             logger.exception("Web search failed")
             continue
-        for result in results:
-            url = result.get("url", "")
-            parsed = urlsplit(url)
-            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-                continue
-            url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
-            if len(url) > 2048 or url in seen:
+        stats = {"family": family, "results": len(results), "boards": 0, "leads": 0}
+        if scan:
+            scan["stats"]["queries"].append(stats)
+        for result in sorted(results, key=result_priority, reverse=True):
+            url = candidate_url(result.get("url") or "")
+            if not url or url in seen:
                 continue
             seen.add(url)
-            snippet = result.get("description", "")
-            pay = pay_bounds(snippet, True)
             board = ats_board(url)
-            # Search snippets are leads only; fetch supported public feeds for verification.
-            if not board and (not pay or not any(
-                pay[0] >= p.search_preferences["internship"]["minimum_monthly_inr"] for p in profiles
-            )):
-                continue
-            if board and board not in verified:
+            title = (result.get("title") or "")[:200]
+            snippet = result.get("description") or ""
+            if board:
+                if board in known or board in checked:
+                    continue  # The regular refresh already covers this employer.
+                if len(checked) >= 12:
+                    continue
+                checked.add(board)
                 try:
-                    verified[board] = fetch(board)
+                    posts = fetch(board)
                 except Exception:
                     logger.exception("Could not verify board %s", board)
-                    verified[board] = None
-            posts = verified.get(board) or []
-            matched = next((post for post in posts if post.url.rstrip("/") == url.rstrip("/")
-                            and any(evaluate(post, p.search_preferences)["internship"]
-                                    and evaluate(post, p.search_preferences)["status"] == "match"
-                                    for p in profiles)), None)
-            if board and not matched:
+                    failures.add(f"Could not check {board}.")
+                    continue
+                # Search can return an expired posting or the board root. Check the
+                # current feed for another qualifying opening at the same employer.
+                eligible = []
+                for post in posts:
+                    keys = identifiers(board, post.key, post.url)
+                    for profile in profiles:
+                        if not deleted[profile.pk].isdisjoint(keys):
+                            continue
+                        match = evaluate(post, profile.search_preferences)
+                        if match["status"] == "match":
+                            eligible.append((match["internship"], match["score"], post))
+                if not eligible:
+                    continue
+                post = max(eligible, key=lambda row: row[:2])[2]
+                url = candidate_url(post.url)
+                if not url:
+                    continue
+                title = board.partition(":")[2].replace("-", " ")
+                snippet = post.compensation or post.description
+            elif not useful_lead(title, snippet, profiles):
                 continue
-            title = str(result.get("title", ""))[:200] or parsed.hostname
-            defaults = {"company": title, "stipend": snippet[:200], "last_seen": timezone.now(),
-                        "career_url": url, "board": board or "", "state": "watching" if matched else "review"}
+            elif all(not deleted[p.pk].isdisjoint(identifiers("", "", url)) for p in profiles):
+                continue
+            defaults = {"company": title or urlsplit(url).hostname, "stipend": snippet[:200],
+                        "last_seen": timezone.now(), "career_url": url, "board": board or "",
+                        "state": "watching" if board else "review"}
+            if not board:
+                defaults["verification"] = lead_identity(title)
             company, created = CompanyWatch.objects.get_or_create(source_url=url, defaults=defaults)
-            if not created and company.state != "disabled":
-                company.last_seen = timezone.now()
-                company.save(update_fields=["last_seen"])
+            if company.state == "disabled":
+                continue
+            promoted = board and company.state == "review"
+            if promoted:
+                CompanyWatch.objects.filter(pk=company.pk, state="review").update(**defaults)
+            elif not created:
+                CompanyWatch.objects.filter(pk=company.pk).update(last_seen=timezone.now())
+            if board:
+                known.add(board)
+            if promoted or (created and (board or defaults.get("verification"))):
+                stats["boards" if board else "leads"] += 1
     return sorted(failures)
