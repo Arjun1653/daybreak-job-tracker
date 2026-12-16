@@ -72,6 +72,7 @@ class JobMatch(models.Model):
     internship = models.BooleanField()
     status = models.CharField(max_length=12, choices=[("match", "Match"), ("review", "Needs review"), ("skip", "Skip")])
     score = models.PositiveSmallIntegerField()
+    closes_at = models.DateTimeField(null=True, blank=True)
     reasons = models.JSONField(default=list)
     active = models.BooleanField(default=True)
     last_seen = models.DateTimeField()

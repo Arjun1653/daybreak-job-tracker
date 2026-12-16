@@ -1,0 +1,5 @@
+{% if job.closes_at %}
+<span class="tag {% if job.closing_soon %}amber{% else %}neutral{% endif %}">
+  {% if job.deadline_passed %}Closed{% else %}Apply by{% endif %} {{ job.deadline_label }}
+</span>
+{% endif %}

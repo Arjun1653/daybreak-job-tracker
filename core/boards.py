@@ -2,10 +2,12 @@
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from html import unescape
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from .deadlines import closing_time
 from .scan_session import scan_read
 
 
@@ -19,6 +21,8 @@ class Posting:
     employment: str = ""
     compensation: str = ""
     review_note: str = ""
+    closes_at: datetime | None = None
+    experience_months: int | None = None
 
 
 def plain(value):
@@ -67,7 +71,8 @@ def fetch(board):
                                                "Remote" if row.get("isRemote") else ""]))
             pay = (row.get("compensation") or {}).get("compensationTierSummary") or ""
             posts.append(Posting(row["jobUrl"], row["title"], row["jobUrl"], location,
-                                 row.get("descriptionPlain") or "", row.get("employmentType") or "", pay))
+                                 row.get("descriptionPlain") or "", row.get("employmentType") or "", pay,
+                                 closes_at=closing_time(row.get("applicationDeadline"))))
     elif source == "lever":
         offset = 0
         seen = set()

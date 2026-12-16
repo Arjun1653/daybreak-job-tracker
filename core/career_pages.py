@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from django.utils import timezone
 
 from .boards import Posting, plain
+from .deadlines import closing_time
 from .scan_session import scan_read
 
 
@@ -79,10 +80,12 @@ def employer_job(slug, url, soup, today):
             if soup.find(string=lambda s: s and s.strip().lower() == "closed"):
                 return None
             raise ValueError("Expected employer JobPosting data")
-        if job.get("validThrough") and job["validThrough"][:10] < today:
+        closes_at = closing_time(job.get("validThrough"))
+        if closes_at and timezone.localdate(closes_at).isoformat() < today:
             return None
         location = job["jobLocation"]["address"]["addressLocality"]
-        return Posting(urlsplit(url).path, job["title"], url, location, plain(job["description"]), job.get("employmentType", ""))
+        return Posting(urlsplit(url).path, job["title"], url, location, plain(job["description"]),
+                       job.get("employmentType", ""), closes_at=closes_at)
     heading = soup.find("h1")
     if not heading:
         raise ValueError("Missing company job heading")

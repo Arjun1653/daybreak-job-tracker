@@ -1,8 +1,9 @@
 import hashlib
 import json
-from datetime import timedelta
+from datetime import time, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Substr
 from django.utils import timezone
 
@@ -48,7 +49,17 @@ def dismissal_identity(job, scope, company):
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()
 
 
+def ranked_openings(jobs):
+    """Prefer direct listings, then imminent deadlines within each match group."""
+    now = timezone.now()
+    index = Case(When(board="careers:go-careers", then=Value(1)), default=Value(0))
+    urgent = Case(When(closes_at__lte=now + timedelta(days=7), then=F("closes_at")))
+    return jobs.filter(Q(closes_at__isnull=True) | Q(closes_at__gt=now)).order_by(
+        "-internship", "status", index, urgent.asc(nulls_last=True), "-score", "title", "pk")
+
+
 def visible_openings(jobs):
+    jobs = ranked_openings(jobs)
     rules = list(InboxDismissal.objects.select_related("job").only(
         "profile_id", "scope", "identity", "job_id", "job__board", "job__url"))
     if not rules:
@@ -99,4 +110,16 @@ def decorate(job, names):
     job.monogram = "".join(x[0] for x in job.company.split()[:2]).upper() or "·"
     job.pay = next((r.split(": ", 1)[1] for r in job.reasons if r.startswith(("Advertised pay: ", "Indexed pay: "))), "")
     job.listed_pay = any(r.startswith("Indexed pay:") for r in job.reasons)
+    job.skill_matches = next((r.partition(": ")[2].split(", ")[:4] for r in job.reasons
+                              if r.startswith("Profile skill overlap: ")), [])
+    job.checks = [r for r in job.reasons if not r.startswith((
+        "Advertised pay:", "Indexed pay:", "Location:", "Remote location:", "Profile skill overlap:",
+        "Comparable INR compensation unverified", "Ends in preferred month", "Meets stated experience level"))]
+    if job.closes_at:
+        local = timezone.localtime(job.closes_at)
+        job.deadline_passed = local <= timezone.now()
+        job.closing_soon = local <= timezone.now() + timedelta(days=7)
+        job.deadline_label = local.strftime("%d %b %Y").lstrip("0")
+        if local.time() != time.max:
+            job.deadline_label += local.strftime(" at %H:%M %Z")
     return job

@@ -10,7 +10,7 @@ Daybreak is a local job-search dashboard for students and early-career engineers
 
 ## From discovery to follow-up
 
-1. **Find a role worth reviewing.** A scheduled worker refreshes employer boards and career pages. The inbox puts internships first and shows the pay, location and experience criteria behind each match.
+1. **Find a role worth reviewing.** A scheduled worker refreshes employer boards and career pages. The inbox puts internships first, highlights upcoming application deadlines, and shows which skills match and which details still need checking.
 2. **Check the employer.** Open **Company background** to see the source, check date, and available details about the business. A directory match by name is flagged for confirmation. Unresolved checks stay visible alongside the opening.
 3. **Keep the shortlist useful.** When a link breaks, the candidate can hide the opening or company and restore it later. **Do not want to apply** permanently deletes that role and skips it on future scans. Other jobs at the company remain eligible.
 4. **Review and track an application.** The candidate reviews the destination, résumé and answers before approving a submission. Supported hosted forms use Playwright. An optional Gmail connection tracks employer receipts and hiring-stage replies.
@@ -19,7 +19,7 @@ Daybreak is a local job-search dashboard for students and early-career engineers
 
 | Problem | How Daybreak handles it |
 | --- | --- |
-| A stipend range can straddle a candidate’s minimum | With a ₹30,000 monthly minimum, an advertised ₹25,000–₹40,000 range goes to review. The matcher checks the pay period and both ends of the range. [Matching logic](core/matching.py) |
+| A listed salary can overstate guaranteed pay | The matcher checks the pay period and the lower end of the range. Conflicting amounts and performance-based pay go to review, and third-party estimates don’t boost a role’s score. [Matching logic](core/matching.py) |
 | Two scans can finish out of order | The worker fetches each board before starting a database transaction. A profile lock and timestamp check prevent an older result from overwriting a newer refresh. [Board refresh](core/discovery.py) |
 | A form can reach the employer even if its confirmation page fails | Approval covers the opening, destination, résumé contents and answers. Daybreak records the attempt before submission and blocks a retry when delivery is uncertain. [Submission logic](core/submission.py) · [Regression tests](core/test_submission.py) |
 

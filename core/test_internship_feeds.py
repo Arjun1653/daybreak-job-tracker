@@ -85,6 +85,9 @@ class InternshipFeedTests(TestCase):
             refresh(self.profile, board)
         self.assertEqual(JobMatch.objects.get().status, "match")
         self.assertEqual(reader.call_count, 1)
+        job["validThrough"] = "2099-01-02T02:30:00+05:30"
+        refresh(self.profile, board)
+        self.assertEqual(JobMatch.objects.get().closes_at.isoformat(), "2099-01-01T21:00:00+00:00")
         job["validThrough"] = "2020-01-01"
         refresh(self.profile, board)
         self.assertFalse(JobMatch.objects.get().active)

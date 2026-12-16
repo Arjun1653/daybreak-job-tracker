@@ -43,7 +43,7 @@ def openings(request):
     ctx = context("Openings")
     names = company_names()
     items = {}
-    for job in inventory().annotate(index_description=Substr("description", 1, 180)).defer("description").order_by("-internship", "status", "-score", "title"):
+    for job in inventory().annotate(index_description=Substr("description", 1, 180)).defer("description"):
         # Third-party index descriptions carry the employer name.
         key = (job.profile_id, opening_key(job.url))
         if key not in items:

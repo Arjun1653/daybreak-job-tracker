@@ -4,24 +4,35 @@ from calendar import month_name
 
 TECH = re.compile(r"\b(softwar\w*|sde|swe|engineer\w*|developer|backend|frontend|full.?stack|devops|ml|ai|machine learning|data scien\w*|computer vision|mobile|flutter|programmer|technical program|technical project)\b", re.I)
 INTERN = re.compile(r"\bintern(?:s|ship)?\b", re.I)
-FRESHER = re.compile(r"\b(fresher\w*|new grad\w*|graduate trainee|entry.level|campus hire|recent graduate|no (?:prior )?experience|0\s*(?:[-–+]|to|years?))\b", re.I)
-NUMBER = r"\d[\d,]*(?:\.\d+)?"
+FRESHER = re.compile(
+    r"\b(freshers?(?!\s+who joined)|new grad\w*|graduate trainee|entry.level|campus hire|recent graduate|"
+    r"no (?:prior |professional |work )*experience|0\s*(?:(?:[-–—]|to)\s*\d+\s*)?(?:years?|yrs?)\s+(?:of |in ))\b",
+    re.I,
+)
+TENURE = re.compile(r"\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*(years?|yrs?|months?)\b", re.I)
+WORK = re.compile(
+    r"\s+(?:(?:of |in |on |with )?(?:[\w-]+\s+){0,4}experience\b|"
+    r"(?:building|developing|designing|deploying|writing|managing|working|coding|programming|implementing)\b|"
+    r"(?:as (?:an? )?|(?:of|in|on|with) (?:a |the )?)(?:software|engineering|product|technical|data|ml|ai|"
+    r"backend|frontend|full.stack|python|java|industry|development|production|devops|support|professional)\b)", re.I)
+NON_BASE = r"(?:bonus|allowance|benefits?|incentives?|reimbursement|fee|equity|joining bonus)"
+CONDITIONAL = r"(?:up\s*to|performance[- ](?:based|linked)|milestone[- ]based|variable|ctc|estimated|total compensation|including (?:bonus|incentives?))"
+NUMBER = r"\d+(?:,\d+)*(?:\.\d+)?"
 PAY = re.compile(
-    rf"(?P<currency>₹|inr\b|rs\.?)?\s*(?P<low>{NUMBER})\s*(?P<scale>k|lakhs?|lacs?)?"
-    rf"(?:\s*(?:[-–—]|to)\s*(?:₹|inr|rs\.?)?\s*(?P<high>{NUMBER})\s*(?P<highscale>k|lakhs?|lacs?)?)?"
-    r"\s*(?P<period>lpa\b|(?:/\s*|per\s+|a\s+)(?:month|year|annum)\b|monthly\b|annually\b)", re.I)
+    r"(?<![\w.,])(?:(?P<monthly>monthly stipend)\s*(?:of|:)?\s*)?(?P<ceiling>up to\s+)?"
+    rf"(?P<currency>₹|inr\b|rs\.?)?\s*(?P<low>{NUMBER})(?:\s*(?P<scale>k|lakhs?|lacs?)\b)?"
+    rf"(?:\s*(?:[-–—]|to)\s*(?:₹|inr|rs\.?)?\s*(?P<high>{NUMBER})(?:\s*(?P<highscale>k|lakhs?|lacs?)\b)?)?"
+    r"(?:\s*(?P<period>lpa\b|(?:/\s*|per\s+|a\s+)(?:month|year|annum)\b|monthly\b|annually\b))?"
+    r"(?!\w|[.,]\d)", re.I)
 
 
-def pay_bounds(text, internship):
-    """Comparable INR quotes only. Ambiguous quotes remain in review."""
-    quotes = []
-    # Some employers put the unit before the amount ("monthly stipend of INR 30,000").
-    text = re.sub(
-        rf"\bmonthly stipend\s*(?:of|:)?\s*((?:up to\s+)?(?:₹|INR|Rs\.?)\s*{NUMBER}\s*k?"
-        rf"(?:\s*[-–—]\s*(?:₹|INR|Rs\.?)?\s*{NUMBER}\s*k?)?)(?![\w\d,])",
-        lambda m: m[1].strip() + " per month", text, flags=re.I)
+def pay_quotes(text, internship):
+    """Map comparable INR ranges to their source text, retaining distinct ranges."""
+    quotes = {}
     for m in PAY.finditer(text):
-        period = m["period"].lower()
+        if not (m["period"] or m["monthly"]):
+            continue
+        period = (m["period"] or "per month").lower()
         monthly = "month" in period
         if monthly != internship or (not m["currency"] and period != "lpa"):
             continue
@@ -32,15 +43,52 @@ def pay_bounds(text, internship):
         high = amount(m["high"] or m["low"], m["highscale"] or m["scale"])
         prefix = text[max(0, m.start()-55):m.start()].lower()
         suffix = text[m.end():m.end()+55].lower()
-        if re.search(r"(?:bonus|allowance|benefit|incentive|reimbursement|fee)\W*$", prefix):
+        if not m["currency"] and re.search(r"(?:[$€£]|\b(?:usd|eur|gbp|cad|aud|sgd))\s*$", prefix):
             continue
-        if re.match(r"\s*(?:in |as )?(?:bonus|incentive|reimbursement|performance.based|allowance)\b", suffix):
+        if re.search(rf"\b{NON_BASE}(?:\s+of)?\W*$", prefix):
             continue
-        if re.search(r"up\s*to\W*$", prefix):
+        if re.match(rf"[\s,(–-]*(?:in |as )?{NON_BASE}\b", suffix):
+            continue
+        if high < low:
+            continue
+        if (m["ceiling"] or re.search(rf"\b{CONDITIONAL}\b[^.;\n]{{0,36}}$", prefix)
+                or re.match(rf"[\s,(–-]*(?:is |is a |based on )?{CONDITIONAL}\b", suffix)):
             low = 0
-        if high >= low:
-            quotes.append((low, high, m.group().strip()))
-    return quotes[0] if len(quotes) == 1 else None
+        quotes.setdefault((low, high), m.group().strip())
+    return quotes
+
+
+def pay_bounds(text, internship):
+    quotes = pay_quotes(text, internship)
+    if len(quotes) == 1:
+        bounds, label = next(iter(quotes.items()))
+        return (*bounds, label)
+
+
+def posting_pay(post, internship):
+    quotes = pay_quotes(post.description, internship)
+    quotes.update(pay_quotes(post.compensation, internship))
+    return quotes
+
+
+def experience_terms(post):
+    """Yield minimum months and whether each requirement is explicitly optional."""
+    if post.experience_months is not None:
+        yield post.experience_months, False
+    for text, is_title in ((post.title.lower(), True), (post.description.lower(), False)):
+        for match in TENURE.finditer(text):
+            before = re.split(r"[.;\n]", text[max(0, match.start()-65):match.start()])[-1]
+            after = re.split(r"[.;\n]", text[match.end():match.end()+90])[0]
+            if not (WORK.match(after) or re.search(r"\bexperience(?: required)?\s*[:–-]?\s*$", before)
+                    or (is_title and not match[2].startswith("month"))):
+                continue
+            if re.search(r"\b(?:our team|company|combined|we have|founded)\b", before):
+                continue
+            preferred = (re.search(r"\b(?:preferred|preferably|nice.to.have|bonus|optional)\b", before)
+                         or re.search(r"\b(?:preferred|a plus|optional|nice.to.have|not required)\b", after))
+            required = (re.search(r"\b(?:minimum|at least|must have|required)\b", before)
+                        or re.search(r"(?<!not )\b(?:required|mandatory)\b", after))
+            yield int(match[1]) * (1 if match[2].startswith("month") else 12), bool(preferred and not required)
 
 
 def evaluate(post, prefs, skills=()):
@@ -57,7 +105,7 @@ def evaluate(post, prefs, skills=()):
             reject.append("Outside technical role scope")
     if re.search(r"\b(senior|sr\.?|staff|principal|director|head|lead|manager|sales|account executive)\b", title) and not internship:
         reject.append("Experienced or non-target role title")
-    if not internship and re.search(r"\b(?:sde|swe|engineer)\s*[- ]?\s*(?:[2-9]|ii|iii|iv)\b", title):
+    if not internship and re.search(r"\b(?:sde|swe|engineer|data scientist|developer)(?: infra)?\s*[- ]?\s*(?:[2-9]|ii|iii|iv)\b", title):
         reject.append("Above entry-level engineering grade")
     if not internship and re.search(r"\b(contract|part.time|temporary|freelance)\b", post.employment, re.I):
         reject.append("Outside full-time role scope")
@@ -83,15 +131,17 @@ def evaluate(post, prefs, skills=()):
     else:
         reject.append("Outside permitted locations: " + post.location)
 
-    exp = re.findall(r"\b(\d+)(?:\s*[-–]\s*\d+)?\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:(?:relevant|professional|industry|work|prior|hands.on|software development)\s+){0,3}experience\b", body)
-    if re.search(r"\b[1-9]\d*\+?\s*(?:years?|yrs?)\b", title) or any(int(n)*12 > prefs["professional_experience_months"] for n in exp):
-        # A preferred qualification isn't necessarily a requirement.
-        if re.search(r"(?:prefer|nice.to.have|bonus)", body) and not re.search(r"(?:minimum|at least|required)\s+(?:of\s+)?[1-9]", body):
-            unknown.append("Check whether stated experience is mandatory")
-        else:
-            reject.append("Experience above profile requirement")
-    elif not internship and not FRESHER.search(title + " " + body):
+    terms = list(experience_terms(post))
+    required = max((n for n, optional in terms if not optional), default=0)
+    if required > prefs["professional_experience_months"]:
+        reject.append(f"Requires {required} months of experience")
+    elif any(n > prefs["professional_experience_months"] for n, optional in terms if optional):
+        unknown.append("Check whether stated experience is mandatory")
+    elif not internship and not terms and not FRESHER.search(title + " " + body):
         unknown.append("Zero-experience eligibility unspecified")
+    elif not internship:
+        positives.append("Meets stated experience level")
+        score += 6
     if re.search(r"\b(?:ph\.?d|doctoral|postdoctoral)\b", title):
         reject.append("Doctoral role")
     grad = re.search(r"\b20\d{2}\b", prefs.get("expected_graduation", ""))
@@ -101,18 +151,24 @@ def evaluate(post, prefs, skills=()):
 
     if internship and re.search(r"\bunpaid\b", title + " " + re.sub(r"\bunpaid (?:leave|time off)\b", "", body)):
         reject.append("Advertised as unpaid")
-    quotes = pay_bounds(post.compensation, internship) or pay_bounds(body, internship)
-    if quotes:
-        low, high, label = quotes
+    quotes = posting_pay(post, internship)
+    if len(quotes) > 1:
+        unknown.append("Conflicting pay figures · " + " / ".join(list(quotes.values())[:3]))
+    elif quotes:
+        (low, high), label = next(iter(quotes.items()))
         threshold = (prefs["internship"]["minimum_monthly_inr"] if internship else prefs["full_time"]["annual_inr_must_exceed"])
         def qualifies(value):
             return value >= threshold if internship else value > threshold
         if not qualifies(high):
             reject.append("Below compensation cutoff: " + label)
+        elif low == 0:
+            unknown.append("Guaranteed pay unconfirmed · " + label)
         elif not qualifies(low):
             unknown.append("Pay range crosses cutoff: " + label)
+        elif post.review_note:
+            unknown.append("Indexed pay: " + label)
         else:
-            positives.append(("Indexed pay: " if post.review_note else "Advertised pay: ") + label)
+            positives.append("Advertised pay: " + label)
             score += min(40, round(20 * low / threshold))
             if not internship and low > prefs["full_time"]["annual_inr_prefer_above"]:
                 score += 5

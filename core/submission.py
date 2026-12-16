@@ -46,6 +46,8 @@ def packet(job, resume_name, answers, assisted_url=None):
         raise SubmissionError("The selected résumé is not a PDF.")
     if not job.active:
         raise SubmissionError("The opening is inactive.")
+    if job.closes_at and job.closes_at <= timezone.now():
+        raise SubmissionError("The application deadline has passed.")
     p = job.profile
     if not p.full_name or not p.application_email:
         raise SubmissionError("The candidate profile needs a full name and application email.")

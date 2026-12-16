@@ -1,4 +1,5 @@
 import base64
+from datetime import timedelta
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -31,6 +32,29 @@ class DashboardTests(TestCase):
             last_seen=timezone.now(), description="Application email internship@lanmea.com")
         self.detail = reverse("detail", args=[self.job.pk])
         self.approve = reverse("approve", args=[self.job.pk])
+
+    def test_shortlist_shows_deadlines_and_fit_and_orders_by_source(self):
+        now = timezone.now()
+        self.job.status = "review"
+        self.job.score = 20
+        self.job.closes_at = now + timedelta(days=2)
+        self.job.reasons = ["Check whether stated experience is mandatory", "Profile skill overlap: Python, Django"]
+        self.job.save()
+        for slug, board, score, closes in [
+            ("regular", "lever:example", 60, None),
+            ("index", "careers:go-careers", 95, now + timedelta(days=1)),
+            ("expired", "lever:example", 99, now - timedelta(minutes=1)),
+        ]:
+            JobMatch.objects.create(profile=self.job.profile, board=board, posting_id=slug, title=slug,
+                url=f"https://example.org/jobs/{slug}", status="review", internship=True, score=score,
+                last_seen=now, closes_at=closes)
+        response = self.client.get(reverse("openings"))
+        self.assertEqual([job.title for job in response.context["page"]], ["Software Intern", "regular", "index"])
+        self.assertContains(response, "Apply by")
+        self.assertContains(response, "Check whether stated experience is mandatory")
+        self.assertContains(response, "Python, Django")
+        expired = JobMatch.objects.get(posting_id="expired")
+        self.assertContains(self.client.get(reverse("detail", args=[expired.pk])), "Closed")
 
     def test_delete_removes_duplicate_rows_and_skips_rediscovery(self):
         from .boards import Posting

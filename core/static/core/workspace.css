@@ -115,6 +115,9 @@ select { appearance: none; padding-right: 2rem; background: linear-gradient(45de
 .job-meta > span, .pay { display: inline-flex; gap: .3rem; align-items: center; }
 .job-meta svg, .pay svg { flex: none; width: .98rem; height: .98rem; }
 .pay { color: #354950; font-weight: 600; }
+.job-meta .pay { margin: .7rem 0; font-size: .97rem; }
+.fit-line { color: #375946; font-size: .85rem; line-height: 1.45; margin-bottom: .35rem; overflow-wrap: anywhere; }
+.fit-line.check { color: #85541f; }
 .card-footer { display: flex; align-items: center; gap: .7rem; justify-content: space-between; border-top: 1px solid #eaebe6; margin: 1rem -1.2rem 0; padding: .76rem 1.2rem; font-size: .84rem; }
 .card-footer a:not(.btn) { color: var(--copper); font-weight: 630; }
 .job-card .card-footer { margin-top: auto; }

@@ -12,8 +12,9 @@ from django.utils import timezone
 
 from .boards import Posting, fetch, plain
 from .company_discovery import ats_board
+from .deadlines import closing_time, described_deadline
 from .employer_pages import employer_reader
-from .matching import INTERN, evaluate, pay_bounds
+from .matching import INTERN, evaluate, pay_bounds, posting_pay
 from .models import CompanyWatch, JobMatch, Profile
 from .screenloop import internships
 from .scan_session import SearchPaused
@@ -103,7 +104,8 @@ def job_nodes(page):
 
 
 def structured_post(url, job):
-    if job.get("validThrough") and job["validThrough"][:10] < timezone.localdate().isoformat():
+    closes_at = closing_time(job.get("validThrough"))
+    if closes_at and closes_at <= timezone.now():
         return None
     loc = job.get("jobLocation") or {}
     loc = loc[0] if isinstance(loc, list) and loc else loc
@@ -121,7 +123,14 @@ def structured_post(url, job):
     employment = job.get("employmentType") or ""
     if isinstance(employment, list):
         employment = ", ".join(employment)
-    return Posting(url, job["title"], url, city, plain(job.get("description")), employment, pay)
+    requirement = job.get("experienceRequirements")
+    months = requirement.get("monthsOfExperience") if isinstance(requirement, dict) else None
+    if isinstance(requirement, str):
+        description = plain(job.get("description")) + "\nExperience required: " + plain(requirement)
+    else:
+        description = plain(job.get("description"))
+    return Posting(url, job["title"], url, city, description, employment, pay,
+                   closes_at=closes_at, experience_months=int(months) if re.fullmatch(r"\d{1,4}", str(months)) else None)
 
 
 def direct_watch(pk):
@@ -179,22 +188,24 @@ def resolve(lead, profiles):
                         continue
                     internship = bool(INTERN.search(job.title + " " + job.employment))
                     evidence.update(posting=job.url, location=job.location, result="Employer did not disclose comparable INR pay")
-                    if re.search(r"\b(?:applications (?:are )?closed|no longer accepting applications|position has been filled)\b", job.description, re.I):
+                    deadline = job.closes_at or described_deadline(job.description)
+                    if (deadline and deadline <= timezone.now()) or re.search(
+                        r"\b(?:applications (?:are )?closed|no longer accepting applications|position has been filled)\b",
+                        job.description, re.I,
+                    ):
                         evidence["result"] = "Official role closed"
                         continue
-                    structured = pay_bounds(job.compensation, internship)
-                    described = pay_bounds(job.description, internship)
-                    if structured and described and structured[:2] != described[:2]:
+                    quotes = posting_pay(job, internship)
+                    if len(quotes) > 1:
                         evidence["result"] = "Conflicting pay amounts on official posting"
                         return {**changes, "verification": evidence}
-                    pay = structured or described
-                    if pay:
+                    if quotes:
+                        (low, high), label = next(iter(quotes.items()))
                         period = "monthly" if internship else "annual"
-                        evidence.update(quote=pay[2], result="Pay or eligibility needs review")
-                        evidence[period + "_low"], evidence[period + "_high"] = pay[:2]
-                        conditional = re.search(r"(?:performance.based|milestone.based|incentive.only|up to).{0,65}(?:stipend|₹|INR)|(?:stipend|₹|INR).{0,65}(?:performance.based|milestone.based)", job.description, re.I)
-                        if not conditional and any(evaluate(job, p.search_preferences)["status"] == "match" for p in profiles):
-                            changes.update(board=board or f"official:{lead.pk}", state="watching", stipend=pay[2][:200])
+                        evidence.update(quote=label, result="Pay or eligibility needs review")
+                        evidence[period + "_low"], evidence[period + "_high"] = low, high
+                        if any(evaluate(job, p.search_preferences)["status"] == "match" for p in profiles):
+                            changes.update(board=board or f"official:{lead.pk}", state="watching", stipend=label[:200])
                             evidence["result"] = "Verified on employer posting"
                     return {**changes, "verification": evidence}
             if links:

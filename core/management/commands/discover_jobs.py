@@ -76,6 +76,8 @@ class Command(BaseCommand):
             selected = [decorate(job, names) for job in visible_openings(shortlist)[:options["limit"]]]
             for job in attach_backgrounds(selected):
                 self.stdout.write(f"{job.status.upper()} | {job.title} | {job.location} | {job.url}\n  " + " / ".join(job.reasons))
+                if job.closes_at:
+                    self.stdout.write(f"  Apply by {job.deadline_label}")
                 if job.background:
                     facts = job.background.facts
                     self.stdout.write("  Company background: " + " · ".join(filter(None, [
