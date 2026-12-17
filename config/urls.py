@@ -9,6 +9,7 @@ urlpatterns = [
     path("scan/", ui.start_run, name="start_run"),
     path("scan/status/", ui.status, name="scan_status"),
     path("openings/<int:pk>/", ui.job_detail, name="detail"),
+    path("openings/<int:pk>/qwen-review/", ui.qwen_review, name="qwen_review"),
     path("openings/<int:pk>/hide/", ui.hide_opening, name="hide_opening"),
     path("openings/<int:pk>/delete/", ui.decline_opening, name="decline_opening"),
     path("hidden/", ui.hidden_items, name="hidden_items"),

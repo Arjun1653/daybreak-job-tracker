@@ -19,6 +19,7 @@ from .deleted_openings import delete_opening
 from .company_background import attach_backgrounds
 from .mail_tracking import CLIENT, TOKEN, SEND, auth_url, connection_info, finish_auth, save_client, sync_connected_mail
 from .models import Application, DiscoveryRun, EvidenceItem, InboxDismissal, JobMatch, MailSync, Profile, TrackingEvent, WebApproval, SubmissionAttempt
+from .review_evidence import ReviewError, cached_review, eligible_jobs, requested_checks, review_opening
 from .tasks import enqueue_scan
 from .web_apply import LANMEA_MAIL, fulfill_approval, method_for, signed_packet
 from .workspace import RESUME, company_names, decorate, dismissal_identity, freshness, inventory, opening_key
@@ -43,7 +44,7 @@ def openings(request):
     ctx = context("Openings")
     names = company_names()
     items = {}
-    for job in inventory().annotate(index_description=Substr("description", 1, 180)).defer("description"):
+    for job in inventory().annotate(index_description=Substr("description", 1, 180)).defer("description", "review_evidence"):
         # Third-party index descriptions carry the employer name.
         key = (job.profile_id, opening_key(job.url))
         if key not in items:
@@ -217,6 +218,9 @@ def job_detail(request, pk):
     available = inventory().filter(pk=pk).exists()
     ctx.update(job=decorate(job, company_names()), available=available, method=method, resume=RESUME, recipient=LANMEA_MAIL,
                answers=answers, questions=[])
+    if available:
+        ctx["qwen_evidence"] = cached_review(job)
+        ctx["qwen_available"] = bool(settings.DAYBREAK_OLLAMA_URL and settings.DAYBREAK_OLLAMA_MODEL and requested_checks(job))
     attach_backgrounds([job])
     if method == "email":
         p = job.profile
@@ -244,6 +248,17 @@ def job_detail(request, pk):
         except ValueError as exc:
             ctx["error"] = str(exc)
     return render(request, "core/detail.html", ctx)
+
+
+@require_POST
+def qwen_review(request, pk):
+    local(request)
+    job = get_object_or_404(eligible_jobs(), pk=pk)
+    try:
+        review_opening(job)
+    except ReviewError as exc:
+        messages.error(request, str(exc))
+    return redirect(reverse("detail", args=[pk]) + "#qwen-review")
 
 
 @require_POST

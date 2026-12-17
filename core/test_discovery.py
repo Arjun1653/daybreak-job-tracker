@@ -111,6 +111,7 @@ class RefreshTests(TestCase):
     @override_settings(BRAVE_SEARCH_API_KEY="test")
     @patch("core.web_discovery.fetch")
     @patch("core.web_discovery.search")
+    @override_settings(DAYBREAK_OLLAMA_SEARCH=False)
     def test_search_verifies_ats_and_preserves_other_leads(self, search, fetch):
         Profile.objects.create(full_name="Candidate", search_preferences=PREFS)
         search.return_value = [

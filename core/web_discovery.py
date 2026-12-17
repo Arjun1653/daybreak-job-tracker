@@ -15,7 +15,7 @@ from .deleted_openings import identifiers
 from .matching import FRESHER, INTERN, TECH, evaluate, pay_bounds
 from .models import CompanyWatch, DeletedOpeningKey, Profile
 from .scan_session import SearchPaused, current_scan, provider_request
-from .search_plan import query_plan
+from .search_plan import discovery_queries
 from .workspace import opening_key
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,8 @@ def run_web_discovery():
     checked = set()
     failures = set()
     scan = current_scan.get()
-    for family, query in query_plan(profiles):
+    observed = scan["stats"]["queries"] if scan else []
+    for family, query, planner in discovery_queries(profiles, observed):
         try:
             results = search(query, settings.BRAVE_SEARCH_API_KEY)
         except SearchPaused as exc:
@@ -121,23 +122,28 @@ def run_web_discovery():
             failures.add("Some web searches did not complete.")
             logger.exception("Web search failed")
             continue
-        stats = {"family": family, "results": len(results), "boards": 0, "leads": 0}
-        if scan:
-            scan["stats"]["queries"].append(stats)
+        stats = {"family": family, "query": query, "planner": planner, "results": len(results),
+                 "boards": 0, "leads": 0, "duplicate_urls": 0, "known_results": 0, "boards_checked": 0}
+        observed.append(stats)
         for result in sorted(results, key=result_priority, reverse=True):
             url = candidate_url(result.get("url") or "")
-            if not url or url in seen:
+            if not url:
+                continue
+            if url in seen:
+                stats["duplicate_urls"] += 1
                 continue
             seen.add(url)
             board = ats_board(url)
             title = (result.get("title") or "")[:200]
             snippet = result.get("description") or ""
             if board:
-                if board in known or board in checked:
+                if board in known:
+                    stats["known_results"] += 1
                     continue  # The regular refresh already covers this employer.
-                if len(checked) >= 12:
+                if board in checked or len(checked) >= 12:
                     continue
                 checked.add(board)
+                stats["boards_checked"] += 1
                 try:
                     posts = fetch(board)
                 except Exception:

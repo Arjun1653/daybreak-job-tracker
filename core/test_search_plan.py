@@ -9,13 +9,15 @@ from .boards import Posting, fetch
 from .directory_discovery import discover_directory
 from .discovery import refresh
 from .models import CompanyWatch, DiscoveryRun, EvidenceItem, JobMatch, Profile
+from .ollama import OllamaError
 from .scan_session import SearchPaused, scan_session
-from .search_plan import query_plan
+from .search_plan import choose_query, query_plan
 from .test_discovery import PREFS
 from .verify_leads import verify_pending
 from .web_discovery import lead_identity, run_web_discovery, search, useful_lead
 
 
+@override_settings(DAYBREAK_OLLAMA_SEARCH=False)
 class SearchPlanTests(TestCase):
     def setUp(self):
         self.profile = Profile.objects.create(full_name="Candidate", search_preferences=PREFS)
@@ -36,8 +38,10 @@ class SearchPlanTests(TestCase):
                          ["machine learning", "hosted", "mobile developer", "graduate"])
         self.assertNotIn("Private", str(second))
 
+    @override_settings(DAYBREAK_OLLAMA_SEARCH=True)
+    @patch("core.search_plan.structured_chat")
     @patch("core.web_discovery.urlopen")
-    def test_rate_limit_is_shared_with_verification_and_resets_each_scan(self, open_url):
+    def test_rate_limit_is_shared_with_verification_and_resets_each_scan(self, open_url, chat):
         open_url.side_effect = HTTPError("https://api.tavily.com/search", 429, "quota", {}, None)
         with scan_session() as stats:
             self.assertEqual(run_web_discovery(), ["Web search returned HTTP 429."])
@@ -48,6 +52,54 @@ class SearchPlanTests(TestCase):
             with self.assertRaises(HTTPError):
                 search("next scan", "")
         self.assertEqual(open_url.call_count, 2)
+        chat.assert_not_called()
+
+    @override_settings(DAYBREAK_OLLAMA_SEARCH=True, JOB_BOARDS=["lever:known"])
+    @patch("core.search_plan.structured_chat", return_value={"option": 2})
+    @patch("core.web_discovery.search")
+    def test_ollama_replaces_one_query_using_observed_results(self, provider, chat):
+        EvidenceItem.objects.create(profile=self.profile, category="skill", subject="Private sample evidence")
+        hit = {"url": "https://jobs.lever.co/known/1", "title": "Backend Intern"}
+        provider.side_effect = [[hit], [hit], [], []]
+        baseline = query_plan([self.profile])
+
+        with scan_session() as stats:
+            self.assertEqual(run_web_discovery(), [])
+        self.assertEqual(provider.call_count, 4)
+        chat.assert_called_once()
+        content = chat.call_args.args[1]
+        self.assertEqual(content["observed"][0]["known_results"], 1)
+        self.assertEqual(content["observed"][1]["duplicate_urls"], 1)
+        self.assertNotIn("Private", str(content))
+        actual = [call.args[0] for call in provider.call_args_list]
+        expected = [query for _, query in baseline]
+        expected[2] = content["options"][2]
+        self.assertEqual(actual, expected)
+        self.assertEqual(stats["queries"][2]["planner"], "ollama")
+
+    @override_settings(DAYBREAK_OLLAMA_SEARCH=True)
+    @patch("core.search_plan.structured_chat")
+    @patch("core.web_discovery.search", return_value=[])
+    def test_ollama_outage_or_invalid_option_uses_standard_query(self, provider, chat):
+        baseline = query_plan([self.profile])
+        for error, result in [(OllamaError("Offline"), None), (None, {"option": 999}), (None, {"option": True})]:
+            with self.subTest(error=error, result=result), scan_session() as stats:
+                provider.reset_mock()
+                chat.side_effect, chat.return_value = error, result
+                self.assertEqual(run_web_discovery(), [])
+                self.assertEqual([call.args[0] for call in provider.call_args_list],
+                                 [query for _, query in baseline])
+                self.assertEqual(stats["queries"][2]["planner"], "fallback")
+
+    @override_settings(DAYBREAK_OLLAMA_SEARCH=True)
+    @patch("core.search_plan.structured_chat", return_value={"option": 1})
+    def test_recent_unproductive_query_is_removed_from_choices(self, chat):
+        previous = {"family": "backend", "query": "previous query", "boards": 0, "leads": 0}
+        baseline = query_plan([self.profile])
+        query, planner = choose_query(["PREVIOUS QUERY", "new query"], baseline,
+                                      [{"queries": [previous]}], [previous])
+        self.assertEqual((query, planner), ("new query", "ollama"))
+        self.assertEqual(chat.call_args.args[1]["options"], {1: "new query"})
 
     @override_settings(JOB_BOARDS=[])
     @patch("core.web_discovery.search")

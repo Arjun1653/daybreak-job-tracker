@@ -13,7 +13,7 @@
   {% endwith %}
   {% if run.search_stats.recent_pages %}<p>Skipped {{ run.search_stats.recent_pages }} careers page{{ run.search_stats.recent_pages|pluralize }} checked in the last 12 hours.</p>{% endif %}
   {% for query in run.search_stats.queries %}
-    <p><strong>{{ query.family|capfirst }}</strong> · {{ query.results }} results · {{ query.boards }} new verified board{{ query.boards|pluralize }} · {{ query.leads }} new lead{{ query.leads|pluralize }} for review</p>
+    <p><strong>{{ query.family|capfirst }}</strong> · {% if query.planner == 'ollama' %}Ollama selected · {% elif query.planner == 'fallback' %}Standard query used after Ollama fallback · {% endif %}{{ query.results }} results · {{ query.boards }} new verified board{{ query.boards|pluralize }} · {{ query.leads }} new lead{{ query.leads|pluralize }} for review{% if query.query %}<br><small>{{ query.query }}</small>{% endif %}</p>
   {% endfor %}
 </details>{% endif %}
 <section aria-labelledby="opps"><div class="section-head"><div><h2 id="opps">Opportunity inbox</h2><p>Review the role and its application before approving.</p></div><a class="btn small" href="{% url 'hidden_items' %}">Hidden items</a></div>

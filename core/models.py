@@ -74,6 +74,7 @@ class JobMatch(models.Model):
     score = models.PositiveSmallIntegerField()
     closes_at = models.DateTimeField(null=True, blank=True)
     reasons = models.JSONField(default=list)
+    review_evidence = models.JSONField(default=dict, blank=True, editable=False)
     active = models.BooleanField(default=True)
     last_seen = models.DateTimeField()
 

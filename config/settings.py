@@ -63,6 +63,9 @@ CELERY_BROKER_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 CELERY_RESULT_BACKEND = CELERY_BROKER_URL
 CELERY_TASK_TRACK_STARTED = True
 BRAVE_SEARCH_API_KEY = os.environ.get("BRAVE_SEARCH_API_KEY", "")
+DAYBREAK_OLLAMA_URL = os.environ.get("DAYBREAK_OLLAMA_URL", "http://host.docker.internal:11434").strip()
+DAYBREAK_OLLAMA_MODEL = os.environ.get("DAYBREAK_OLLAMA_MODEL", "qwen2.5-coder:7b").strip()
+DAYBREAK_OLLAMA_SEARCH = os.environ.get("DAYBREAK_OLLAMA_SEARCH", "true").strip().lower() == "true"
 
 JOB_BOARDS = [s.strip() for s in os.environ.get(
     "JOB_BOARDS", "careers:lanmea,careers:mytribe,careers:go-careers,ashby:josys,greenhouse:fourkites,"

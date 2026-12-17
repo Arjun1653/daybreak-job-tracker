@@ -4,6 +4,27 @@
 <div class="panel"><h2>Match details</h2><ul>{% for reason in job.reasons %}<li>{{ reason }}</li>{% endfor %}</ul><a class="btn small" href="{{ job.url }}" rel="noreferrer" target="_blank">{% include 'core/icon.html' with name='link' %} Original listing</a>
 {% if available %}<a class="btn small" href="{% url 'hide_opening' job.pk %}">Hide from inbox…</a> <a class="btn small" href="{% url 'decline_opening' job.pk %}">Do not want to apply</a>{% endif %}
 {% include 'core/background.html' with expanded=True %}<details><summary>Job description</summary><p>{{ job.description|linebreaksbr }}</p></details></div>
+{% if qwen_available or qwen_evidence %}
+<section class="panel" id="qwen-review" aria-labelledby="qwen-review-heading">
+  <h2 id="qwen-review-heading">Qwen review</h2>
+  {% if qwen_evidence %}
+    <p>Passages from the saved listing. Use the original listing to confirm eligibility.</p>
+    {% for check in qwen_evidence.checks %}
+      <h3>{{ check.label }}</h3>
+      {% for passage in check.passages %}
+        <blockquote>{{ passage }}</blockquote>
+      {% empty %}
+        <p>No passage found. This check remains open.</p>
+      {% endfor %}
+    {% endfor %}
+    {% if qwen_evidence.truncated %}<p>Qwen checked the beginning and end of this long description.</p>{% endif %}
+  {% else %}
+    <form method="post" action="{% url 'qwen_review' job.pk %}">{% csrf_token %}
+      <button class="btn small">Find evidence with Qwen</button>
+    </form>
+  {% endif %}
+</section>
+{% endif %}
 {% if available and job.board == 'careers:go-careers' %}<p class="notice">This is an index listing. Approval is available on the verified employer posting.</p>
 {% elif available and job.status != 'skip' %}<div class="section-head"><h2>{% if sealed %}Confirm application{% else %}Application review{% endif %}</h2></div><div class="panel">
 <p><strong>{{ job.company }}</strong> · {{ job.title }}<br>Résumé · {{ resume }}</p>

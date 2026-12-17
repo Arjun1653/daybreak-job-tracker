@@ -2,7 +2,7 @@
 
 Daybreak is a local job-search dashboard for students and early-career engineers in India. It brings technical openings from employer career pages into one inbox, explains how each role fits a candidate’s preferences, and tracks what happens after they apply.
 
-**Built with** Python, Django, PostgreSQL, Celery, Redis, Playwright and Docker Compose.
+**Built with** Python, Django, PostgreSQL, Celery, Redis, Playwright and Docker Compose, with optional local Ollama integration.
 
 ![Daybreak showing two internship cards, one with verified pay and one flagged for review](docs/images/opportunity-inbox.png)
 
@@ -20,6 +20,7 @@ Daybreak is a local job-search dashboard for students and early-career engineers
 | Problem | How Daybreak handles it |
 | --- | --- |
 | A listed salary can overstate guaranteed pay | The matcher checks the pay period and the lower end of the range. Conflicting amounts and performance-based pay go to review, and third-party estimates don’t boost a role’s score. [Matching logic](core/matching.py) |
+| Web search results often repeat known employers | Daybreak rotates queries and records which ones find new employer boards or identifiable leads. Ollama can use those outcomes to pick an internship query within the same four-search budget. [Search planner](core/search_plan.py) |
 | Two scans can finish out of order | The worker fetches each board before starting a database transaction. A profile lock and timestamp check prevent an older result from overwriting a newer refresh. [Board refresh](core/discovery.py) |
 | A form can reach the employer even if its confirmation page fails | Approval covers the opening, destination, résumé contents and answers. Daybreak records the attempt before submission and blocks a retry when delivery is uncertain. [Submission logic](core/submission.py) · [Regression tests](core/test_submission.py) |
 
@@ -67,9 +68,22 @@ PostgreSQL holds the profile and application history. Gmail credentials live in 
 
 </details>
 
+## Use Ollama locally
+
+Run [Ollama](https://ollama.com/) on the host and download the default model with `ollama pull qwen2.5-coder:7b`. With Docker Desktop, Daybreak connects to `http://host.docker.internal:11434`. To point Daybreak at a different local address or model, set `DAYBREAK_OLLAMA_URL` or `DAYBREAK_OLLAMA_MODEL` in `.env`. Apply configuration changes with `docker compose up -d web worker`.
+
+- **Search planning** uses the first two web searches and recent scan outcomes to choose the third query from internship searches built around the candidate’s target locations and role family. The search provider still retrieves the results, and Daybreak verifies promising employer postings. Open **Search activity** in the inbox to see the query, which planner selected it, and what it yielded. If Ollama is unavailable, Daybreak uses the standard query. Set `DAYBREAK_OLLAMA_SEARCH=false` to use standard planning on every scan.
+- **Posting review** is available through **Find evidence with Qwen** on eligible **Needs review** openings. Daybreak displays passages it can match to the saved employer posting, with surrounding wording for context. Missing evidence stays open for review. Daybreak reuses the evidence until the posting, review reasons or configured model changes.
+
+This command checks a batch of current review openings.
+
+```sh
+docker compose exec -T web python manage.py review_jobs --limit 8
+```
+
 ## Run the tests
 
-The suite covers matching, discovery, inbox visibility and submission recovery. Submission tests simulate employer responses and email delivery.
+The suite covers matching, discovery, Ollama search fallback, posting evidence, inbox visibility and submission recovery. Model responses, employer receipts and email delivery are simulated in the relevant tests.
 
 ```sh
 docker compose run --rm -T applicant python manage.py test --noinput
